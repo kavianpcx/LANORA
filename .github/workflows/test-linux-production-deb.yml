@@ -1,0 +1,324 @@
+name: LANORA production-signed Debian byte-for-byte upgrade QA
+on:
+  push:
+    branches: ['test/lanora-production-deb-20261207']
+    paths: ['.github/workflows/test-linux-production-deb.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signed-deb-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 8c2d30af625e5c6d9f362deac84079aacf4723fd
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build and desktop QA tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libcap2-bin xvfb xauth xdotool imagemagick openbox x11-utils dbus-x11 tesseract-ocr tesseract-ocr-eng webkit2gtk-driver minisign iproute2
+      - name: Install supported Tauri WebKitWebDriver proxy
+        run: cargo install tauri-driver --version 2.2.0 --locked
+      - name: Verify the immutable signing run and exact artifact archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47938902526" --jq .head_sha)
+          test "$head" = "3e6f703950d445e6532d82adc86dceef2e8753ca"
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16113767889")
+          jq -e --arg digest "sha256:5c1a128835d44a0154d9fd70729cfaf06bc8916d02ad8b0d8a08939fee0c471e" '
+            .id == 16113767889 and .name == "lanora-linux-x64-prerelease" and .expired == false
+            and .digest == $digest and .workflow_run.id == 47938902526
+            and .workflow_run.head_sha == "3e6f703950d445e6532d82adc86dceef2e8753ca"
+          ' <<<"$artifact" >/dev/null
+          archive="$RUNNER_TEMP/exact-production-deb.zip"
+          curl --fail --silent --show-error --location --retry 3 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/16113767889/zip" \
+            --output "$archive"
+          echo "5c1a128835d44a0154d9fd70729cfaf06bc8916d02ad8b0d8a08939fee0c471e  $archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/production-deb"
+      - name: Verify production candidate checksum, signature, and package version
+        env:
+          PRODUCTION_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$PRODUCTION_PUBLIC_KEY"
+          mkdir -p "$RUNNER_TEMP/fixture" proof
+          mapfile -t candidates < <(find "$RUNNER_TEMP/production-deb" -type f -name '*.deb')
+          test "${#candidates[@]}" = 1
+          deb="${candidates[0]}"
+          test -s "$deb" && test -s "$deb.sig"
+          test -s "$deb.sha256" && test -s "$deb.sig.sha256"
+          for signed_file in "$deb" "$deb.sig"; do
+            expected=$(awk 'NR==1 {print $1}' "$signed_file.sha256")
+            actual=$(sha256sum "$signed_file" | awk '{print $1}')
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] && test "$actual" = "$expected"
+            printf '%s  %s\n' "$actual" "$(basename "$signed_file")" | tee -a "$GITHUB_WORKSPACE/proof/individual-file-sha256.txt"
+          done
+          printf '%s' "$PRODUCTION_PUBLIC_KEY" | base64 --decode >"$RUNNER_TEMP/production-updater.pub"
+          base64 --decode "$deb.sig" >"$RUNNER_TEMP/production-candidate.sig"
+          minisign -Vm "$deb" -x "$RUNNER_TEMP/production-candidate.sig" -p "$RUNNER_TEMP/production-updater.pub"
+          test "$(dpkg-deb -f "$deb" Version)" = '0.3.0-alpha.3'
+          cp "$deb" "$RUNNER_TEMP/fixture/candidate.deb"
+          cp "$deb.sig" "$RUNNER_TEMP/fixture/candidate.deb.sig"
+          printf '%s\n' 'Production candidate from run 47938902526, head 3e6f703950d445e6532d82adc86dceef2e8753ca' | tee "$GITHUB_WORKSPACE/proof/signed-candidate.txt"
+          sha256sum "$RUNNER_TEMP/fixture/candidate.deb" | tee -a "$GITHUB_WORKSPACE/proof/signed-candidate.txt"
+      - name: Build unsigned baseline client with the repository public key and local-only endpoint
+        working-directory: baseline/apps/desktop
+        env:
+          VITE_LANORA_UPDATES_ENABLED: 'true'
+          PRODUCTION_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          npm ci
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/easytier.zip" https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-linux-x86_64-v2.6.4.zip
+          echo "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  $RUNNER_TEMP/easytier.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/easytier.zip" -d "$RUNNER_TEMP/easytier"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/EasyTier-LGPL-3.0.txt" https://raw.githubusercontent.com/EasyTier/EasyTier/v2.6.4/LICENSE
+          mkdir -p src-tauri/resources/{easytier,licenses}
+          for executable in easytier-core easytier-cli; do
+            source=$(find "$RUNNER_TEMP/easytier" -type f -name "$executable" -print -quit)
+            install -m755 "$source" "src-tauri/resources/easytier/$executable"
+          done
+          cp "$RUNNER_TEMP/EasyTier-LGPL-3.0.txt" ../../THIRD_PARTY_LICENSES.md src-tauri/resources/licenses/
+          cp node_modules/@fontsource/inter/LICENSE src-tauri/resources/licenses/Inter-OFL.txt
+          cp node_modules/@fontsource/vazirmatn/LICENSE src-tauri/resources/licenses/Vazirmatn-OFL.txt
+          python3 - "$RUNNER_TEMP/updater-config.json" <<'PY'
+          import json, os, pathlib, sys
+          config = {
+              "version": "0.3.0-alpha.2",
+              "bundle": {"createUpdaterArtifacts": False},
+              "plugins": {"updater": {
+                  "pubkey": os.environ["PRODUCTION_PUBLIC_KEY"].strip(),
+                  "endpoints": ["http://127.0.0.1:38765/manifest.json"],
+                  "dangerousInsecureTransportProtocol": True,
+                  "requireSignedVersion": True,
+              }},
+          }
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(config))
+          PY
+          npm run tauri build -- --bundles deb --config "$RUNNER_TEMP/updater-config.json"
+          deb=$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f -print -quit)
+          test -s "$deb"
+          cp "$deb" "$RUNNER_TEMP/fixture/baseline.deb"
+      - name: Install baseline with APT, then run native app updater with real sudo and dpkg
+        run: |
+          set -euo pipefail
+          export PROOF="$PWD/proof" FIXTURE="$RUNNER_TEMP/fixture"
+          sudo apt-get install -y "$FIXTURE/baseline.deb"
+          test "$(dpkg-deb -f "$FIXTURE/baseline.deb" Package)" = "$(dpkg-deb -f "$FIXTURE/candidate.deb" Package)"
+          export PKG="$(dpkg-deb -f "$FIXTURE/baseline.deb" Package)"
+          export OLD="$(dpkg-deb -f "$FIXTURE/baseline.deb" Version)"
+          export NEW="$(dpkg-deb -f "$FIXTURE/candidate.deb" Version)"
+          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
+          dpkg --compare-versions "$NEW" gt "$OLD"
+          sudo -n true
+          mkdir -p "$RUNNER_TEMP/qa-path" "$RUNNER_TEMP/qa-home"
+          ln -s "$(command -v sudo)" "$RUNNER_TEMP/qa-path/sudo"
+          export DRIVER="$(command -v tauri-driver)"
+          export WEBKIT_DRIVER="$(command -v WebKitWebDriver)"
+          # The installed app runs as the normal runner user. PATH intentionally selects
+          # its native terminal-sudo fallback; no mock installer or GUI authorization claim.
+          export APP_PATH="$RUNNER_TEMP/qa-path"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/qa-home/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/qa-home/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/qa-home/cache"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+          cat >"$RUNNER_TEMP/qa-ui.sh" <<'SH'
+          set -euo pipefail
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          openbox --sm-disable >"$PROOF/window-manager.log" 2>&1 &
+          wm=$!
+          test "$(ip -brief link show | wc -l)" -eq 1
+          test -z "$(ip route show)"
+          echo 'PASS: application sandbox network has loopback only; no production fetch possible' | tee -a "$PROOF/results.txt"
+          python3 -m http.server 38765 --bind 127.0.0.1 --directory "$FIXTURE" >"$PROOF/fixture-http.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$wm" "$fixture_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id' && break
+            sleep 0.3
+          done
+          app=/usr/bin/lanora-desktop
+          existing_window() {
+            xdotool search --onlyvisible --name '^LANORA$' 2>/dev/null | tail -n 1
+          }
+          for_window() {
+            for _ in $(seq 1 60); do
+              W=$(existing_window || true)
+              if [[ -n "$W" ]]; then
+                xdotool windowactivate --sync "$W"
+                return
+              fi
+              sleep 0.5
+            done
+            return 1
+          }
+          start_app() {
+            env PATH="$APP_PATH" "$app" >>"$PROOF/native-app.log" 2>&1 &
+            A=$!
+            for_window
+          }
+          snap() {
+            W=$(existing_window || true)
+            [[ -n "$W" ]] || return 1
+            import -window "$W" "$PROOF/$1.png" 2>>"$PROOF/native-app.log"
+            convert "$PROOF/$1.png" -resize 200% "$PROOF/$1-ocr.png"
+            tesseract "$PROOF/$1-ocr.png" stdout --psm 11 2>/dev/null >"$PROOF/$1.txt"
+            local width
+            width=$(identify -format '%w' "$PROOF/$1.png")
+            convert "$PROOF/$1.png" -crop "${width}x56+0+0" +repage -resize 300% -colorspace Gray -negate -contrast-stretch 1%x1% "$PROOF/$1-title.png"
+            tesseract "$PROOF/$1-title.png" stdout --psm 7 2>/dev/null >>"$PROOF/$1.txt"
+          }
+          wait_text() {
+            local name="$1" pattern="$2"
+            for _ in $(seq 1 45); do
+              if snap "$name" && grep -Eiq "$pattern" "$PROOF/$name.txt"; then
+                echo "PASS: $name" | tee -a "$PROOF/results.txt"
+                return
+              fi
+              sleep 1
+            done
+            echo "FAIL: expected '$pattern' at checkpoint $name"
+            [[ ! -f "$PROOF/$name.txt" ]] || cat "$PROOF/$name.txt"
+            cat "$PROOF/native-app.log" "$PROOF/fixture-http.log" || true
+            return 1
+          }
+          click_rel() {
+            xdotool windowactivate --sync "$W"
+            xdotool mousemove --sync "$1" "$2"
+            xdotool getmouselocation
+            xdotool click --clearmodifiers 1
+          }
+          click_words() {
+            local literal="$1"
+            local xy
+            xy=$(tesseract "$PROOF/visible-action-ocr.png" stdout --psm 11 tsv 2>/dev/null | python3 -c '
+          import csv,sys
+          token = sys.argv[1].casefold().split()
+          lines = {}
+          for r in csv.DictReader(sys.stdin, delimiter="\t"):
+              if not r["text"].strip(): continue
+              key=tuple(r[k] for k in ("block_num","par_num","line_num"))
+              lines.setdefault(key,[]).append(r)
+          for words in lines.values():
+              for i in range(len(words)-len(token)+1):
+                  rows=words[i:i+len(token)]
+                  if [r["text"].casefold().strip(".,:…") for r in rows] == token:
+                      left=int(rows[0]["left"]); right=int(rows[-1]["left"])+int(rows[-1]["width"])
+                      print((left+right)//4, (int(rows[0]["top"])+int(rows[0]["height"])//2)//2)
+                      raise SystemExit(0)
+          raise SystemExit(1)
+          ' "$literal")
+            read -r px py <<<"$xy"
+            click_rel "$px" "$py"
+          }
+          start_app
+          xdotool windowsize --sync "$W" 760 900
+          xdotool windowmove --sync "$W" 0 0
+          sleep 5
+          click_rel 252 371
+          click_rel 380 503
+          xdotool key ctrl+a
+          xdotool type --clearmodifiers --delay 15 'Upgrade Tester'
+          click_rel 573 690
+          sleep 1
+          xdotool key Tab Tab Tab Return
+          wait_text profile-pre 'Upgrade[[:space:]]+Tester'
+          xdotool key alt+F4
+          for _ in $(seq 1 30); do
+            kill -0 "$A" 2>/dev/null || break
+            sleep 0.3
+          done
+          if kill -0 "$A" 2>/dev/null; then echo 'Baseline did not close normally'; exit 1; fi
+          wait "$A"
+          python3 - "$FIXTURE" <<'PY'
+          import json, pathlib, sys
+          fixture=pathlib.Path(sys.argv[1])
+          item={"signature": (fixture/"candidate.deb.sig").read_text().strip(), "url":"http://127.0.0.1:38765/candidate.deb"}
+          manifest={"version":"0.3.0-alpha.3", "notes":"Isolated QA update", "platforms":{"linux-x86_64":item, "linux-x86_64-deb":item}}
+          (fixture/"manifest.json").write_text(json.dumps(manifest))
+          PY
+          env PATH="$APP_PATH" "$DRIVER" --native-driver "$WEBKIT_DRIVER" --port 4444 --native-port 4445 >"$PROOF/webdriver.log" 2>&1 &
+          driver_pid=$!
+          trap 'kill "$wm" "$driver_pid" "$fixture_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 1 http://127.0.0.1:4444/status >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 - "$PROOF" "$PKG" "$OLD" <<'PY'
+          import base64, json, pathlib, subprocess, sys, time, urllib.request
+          proof, package, old = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          def request(route, body=None, seconds=8):
+              target="http://127.0.0.1:4444"+route
+              payload=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request(target, data=payload,headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=seconds) as response:
+                  return json.load(response)["value"]
+          response=request("/session",{"capabilities":{"alwaysMatch":{"tauri:options":{"application":"/usr/bin/lanora-desktop"}}}},30)
+          route="/session/"+response["sessionId"]
+          def execute(script, *args):
+              return request(route+"/execute/sync", {"script":script,"args":list(args)})
+          def until(script, label, *args):
+              for _ in range(40):
+                  if execute(script,*args): return
+                  time.sleep(.5)
+              visible=execute("return document.body.innerText")
+              (proof/"webdriver-visible.txt").write_text(visible)
+              raise RuntimeError(f"{label} was not shown")
+          def screenshot(name):
+              (proof/(name+".png")).write_bytes(base64.b64decode(request(route+"/screenshot")))
+          until("return Boolean(document.querySelector('.app-update-toast'))","update notice")
+          assert execute("return document.querySelector('.app-update-toast').textContent.includes('0.3.0-alpha.3')")
+          screenshot("webdriver-update-notice")
+          execute("document.querySelector('.app-update-toast').click(); return true")
+          until("return Boolean(document.querySelector('dialog[open] .app-dialog-update'))","installed-app update dialog")
+          assert execute("return [...document.querySelectorAll('dialog[open] button')].some(b => b.innerText.trim() === 'Install update' && !b.disabled)")
+          assert subprocess.check_output(["dpkg-query","-W","-f=${Version}",package],text=True)==old
+          screenshot("webdriver-install-consent")
+          print("PASS: actual installed app displayed update and explicit consent before package modification",flush=True)
+          try:
+              assert execute("const b=[...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.trim()=== 'Install update' && !b.disabled); if(!b)return false; b.click(); return true")
+          except (TimeoutError, ConnectionResetError):
+              print("WebDriver transport closed during install; local package and GUI assertions remain mandatory",flush=True)
+          PY
+          wait_text restart-confirmed 'Update confirmed.*LANORA|LANORA is now running'
+          grep -Eiq 'alpha[.[:space:]]*3' "$PROOF/restart-confirmed.txt"
+          ! grep -Eiq 'not confirmed|could not be installed' "$PROOF/restart-confirmed.txt"
+          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$NEW"
+          core=$(dpkg -L "$PKG" | grep '/easytier-core$')
+          getcap "$core" | grep 'cap_net_admin'
+          W=$(existing_window)
+          xdotool windowactivate --sync "$W"
+          xdotool key Escape
+          wait_text profile-post 'Upgrade[[:space:]]+Tester'
+          grep -F 'GET /candidate.deb HTTP/' "$PROOF/fixture-http.log"
+          echo "PASS: native LANORA updater installed $OLD -> $NEW, relaunched and saved the profile" | tee -a "$PROOF/results.txt"
+          grep -F "upgrade $PKG:" /var/log/dpkg.log | tail -n 2 | tee -a "$PROOF/results.txt"
+          SH
+          namespace="lanora-production-deb-qa"
+          sudo ip netns add "$namespace"
+          trap 'sudo ip netns del "$namespace" 2>/dev/null || true' EXIT
+          sudo ip -n "$namespace" link set lo up
+          timeout 300 sudo ip netns exec "$namespace" runuser -u "$(id -un)" -- env \
+            HOME="$HOME" PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" PROOF="$PROOF" FIXTURE="$FIXTURE" \
+            PKG="$PKG" OLD="$OLD" NEW="$NEW" APP_PATH="$APP_PATH" DRIVER="$DRIVER" WEBKIT_DRIVER="$WEBKIT_DRIVER" \
+            XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" \
+            xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash "$RUNNER_TEMP/qa-ui.sh"
+      - name: Upload screenshots and logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-production-deb-upgrade-proof
+          retention-days: 7
+          path: proof/
