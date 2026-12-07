@@ -1,0 +1,108 @@
+name: LANORA relay interoperability without publishing
+
+on:
+  push:
+    branches: ['test/lanora-relay-interoperability-20261207']
+    paths: ['.github/workflows/test-relay-interoperability.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  mixed-relay:
+    name: Published 2.6.4 Linux peers with relay ${{ matrix.relay }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - relay: v2.6.4
+            compose_source: baseline
+            digest: '91d6732ea5ff71542fdb99333d2ee7b168e973443114db84db061e452427d91e'
+          - relay: v2.7.1
+            compose_source: candidate
+            digest: '24248ca25f55f97fde509af450124b31decd44421403518350c6f4109fb139ef'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: '8c2d30af625e5c6d9f362deac84079aacf4723fd'
+          persist-credentials: false
+          path: baseline
+      - uses: actions/checkout@v7
+        with:
+          ref: '8542ae6390c7f4de7adaee9f805a09165515f402'
+          persist-credentials: false
+          path: candidate
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: baseline/services/api/go.sum
+      - name: Fetch and verify published Debian package and exact relay image
+        env:
+          RELAY: ${{ matrix.relay }}
+          DIGEST: ${{ matrix.digest }}
+          COMPOSE_SOURCE: ${{ matrix.compose_source }}
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = '8c2d30af625e5c6d9f362deac84079aacf4723fd'
+          test "$(git -C candidate rev-parse HEAD)" = '8542ae6390c7f4de7adaee9f805a09165515f402'
+          image="ghcr.io/easytier/easytier:$RELAY@sha256:$DIGEST"
+          actual="$(awk '/image: ghcr.io\/easytier\/easytier:/{print $2}' "$COMPOSE_SOURCE/docker-compose.yml")"
+          test "$image" = "$actual"
+          docker pull "$image"
+          echo "LANORA_TEST_RELAY_IMAGE=$image" >> "$GITHUB_ENV"
+          deb=LANORA_0.3.0-alpha.2_amd64.deb
+          url=https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2
+          curl --fail --location --retry 3 "$url/$deb" --output "$deb"
+          curl --fail --location --retry 3 "$url/$deb.sha256" --output "$deb.sha256"
+          sha256sum --check "$deb.sha256"
+          dpkg-deb -x "$deb" installed
+          core="$(find "$PWD/installed" -type f -name easytier-core -print -quit)"
+          cli="$(find "$PWD/installed" -type f -name easytier-cli -print -quit)"
+          test -x "$core"
+          test -x "$cli"
+          "$core" --version | tee easytier-client-version.txt
+          grep -q '2\.6\.4' easytier-client-version.txt
+          printf 'LANORA_TEST_CORE=%s\nLANORA_TEST_CLI=%s\n' "$core" "$cli" >> "$GITHUB_ENV"
+      - name: Build the API shipped with the published desktop
+        working-directory: baseline/services/api
+        run: |
+          go mod verify
+          go build -mod=readonly -o "$RUNNER_TEMP/lanora-api-test" ./cmd/lanora-api
+      - name: Test two isolated released peers exchanging TCP and UDP through exact relay image
+        run: |
+          set -euo pipefail
+          test -c /dev/net/tun
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('baseline/tests/network_smoke.py').read_text()
+          lines = source.splitlines()
+          old = "        launch([core,'--config-file',str(relay),'--disable-env-parsing'])"
+          assert lines.count(old) == 1
+          new = """        launch(['docker', 'run', '--rm', '--name', 'lanora-test-relay-local',
+                      '--network', 'host', '--device', '/dev/net/tun', '--cap-add', 'NET_ADMIN',
+                      os.environ['LANORA_TEST_RELAY_IMAGE'],
+                      '--network-name', 'lanora-relay-control',
+                      '--network-secret', secrets.token_hex(32),
+                      '--listeners', 'tcp://192.0.2.1:11010', 'udp://192.0.2.1:11010',
+                      '--relay-network-whitelist', 'lanora-*'])"""
+          source = source.replace(old, new)
+          start = source.index("        status, body=rejected('/network/join',{'deviceId':")
+          end = source.index("        request('/admin/player-auth', {'playerAuth':'passwordless'}", start)
+          old_checks = source[start:end]
+          normal_setup = "\n".join((
+              "        password='CorrectHorse9!Relay'",
+              "        request('/admin/player-auth', {'playerAuth':'password_required','password':password}, 'smoke-test-admin-token','PATCH')",
+              "        protected=request('/network/join',{'password':password,'deviceId':secrets.token_hex(16),'username':'Protected Player'})",
+              "        assert protected['status']=='approved', 'correct player password was not authorized'",
+              "",
+          ))
+          source = source.replace(old_checks, normal_setup).replace(
+              "        status, _=rejected('/network/config',token=protected['accessToken'])\n"
+              "        assert status==401, 'policy change did not revoke an existing player session'\n", "")
+          compile(source, 'test-relay-local.py', 'exec')
+          Path('test-relay-local.py').write_text(source)
+          PY
+          trap 'docker rm -f lanora-test-relay-local >/dev/null 2>&1 || true' EXIT
+          sudo env LANORA_TEST_RELAY_IMAGE="$LANORA_TEST_RELAY_IMAGE" python3 test-relay-local.py "$LANORA_TEST_CORE" "$LANORA_TEST_CLI" "$RUNNER_TEMP/lanora-api-test"
