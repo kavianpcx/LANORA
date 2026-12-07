@@ -1,0 +1,235 @@
+name: LANORA Linux installed signed upgrade QA
+on:
+  push:
+    branches: ['test/lanora-linux-upgrade-20261207']
+    paths: ['.github/workflows/test-linux-installed-upgrade.yml']
+permissions:
+  contents: read
+jobs:
+  signed-deb-upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 17633bd4f475ce5e226f3e1b231d2451bf1fbab9
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 8c2d30af625e5c6d9f362deac84079aacf4723fd
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build and desktop QA tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libcap2-bin xvfb xauth xdotool imagemagick openbox x11-utils dbus-x11 tesseract-ocr tesseract-ocr-eng
+      - name: Build signed baseline and candidate Debian packages with one disposable key
+        env:
+          VITE_LANORA_UPDATES_ENABLED: 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fixture" proof
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/easytier.zip" https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-linux-x86_64-v2.6.4.zip
+          echo "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  $RUNNER_TEMP/easytier.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/easytier.zip" -d "$RUNNER_TEMP/easytier"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/EasyTier-LGPL-3.0.txt" https://raw.githubusercontent.com/EasyTier/EasyTier/v2.6.4/LICENSE
+          workspace="$PWD"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-target"
+          key="$RUNNER_TEMP/disposable-updater.key"
+          export TAURI_SIGNING_PRIVATE_KEY="$key"
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD='LANORA-fixture-only'
+          trap 'rm -f "$key" "$key.pub"' EXIT
+          for pair in baseline:0.3.0-alpha.2 candidate:0.3.0-alpha.3; do
+            tree="${pair%:*}"; version="${pair#*:}"
+            cd "$workspace/$tree/apps/desktop"
+            npm ci
+            mkdir -p src-tauri/resources/{easytier,licenses}
+            for executable in easytier-core easytier-cli; do
+              source=$(find "$RUNNER_TEMP/easytier" -type f -name "$executable" -print -quit)
+              install -m755 "$source" "src-tauri/resources/easytier/$executable"
+            done
+            cp "$RUNNER_TEMP/EasyTier-LGPL-3.0.txt" ../../THIRD_PARTY_LICENSES.md src-tauri/resources/licenses/
+            cp node_modules/@fontsource/inter/LICENSE src-tauri/resources/licenses/Inter-OFL.txt
+            cp node_modules/@fontsource/vazirmatn/LICENSE src-tauri/resources/licenses/Vazirmatn-OFL.txt
+            if [[ "$tree" == baseline ]]; then
+              npm run tauri signer generate -- --ci --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" -w "$key" >/dev/null
+            fi
+            python3 - "$version" "$key.pub" "$RUNNER_TEMP/updater-config.json" <<'PY'
+          import json, pathlib, sys
+          version, key, out = sys.argv[1:]
+          config = {
+              "version": version,
+              "bundle": {"createUpdaterArtifacts": True},
+              "plugins": {"updater": {
+                  "pubkey": pathlib.Path(key).read_text().strip(),
+                  "endpoints": ["http://127.0.0.1:38765/manifest.json"],
+                  "dangerousInsecureTransportProtocol": True,
+                  "requireSignedVersion": True,
+              }},
+          }
+          pathlib.Path(out).write_text(json.dumps(config))
+          PY
+            rm -rf "$CARGO_TARGET_DIR/release/bundle/deb"
+            npm run tauri build -- --bundles deb --config "$RUNNER_TEMP/updater-config.json"
+            deb=$(find "$CARGO_TARGET_DIR/release/bundle/deb" -maxdepth 1 -name '*.deb' -type f -print -quit)
+            test -s "$deb" && test -s "$deb.sig"
+            dpkg-deb -f "$deb" Package Version Architecture
+            cp "$deb" "$RUNNER_TEMP/fixture/$tree.deb"
+            cp "$deb.sig" "$RUNNER_TEMP/fixture/$tree.deb.sig"
+          done
+      - name: Install baseline with APT, then run native app updater with real sudo and dpkg
+        run: |
+          set -euo pipefail
+          export PROOF="$PWD/proof" FIXTURE="$RUNNER_TEMP/fixture"
+          sudo apt-get install -y "$FIXTURE/baseline.deb"
+          test "$(dpkg-deb -f "$FIXTURE/baseline.deb" Package)" = "$(dpkg-deb -f "$FIXTURE/candidate.deb" Package)"
+          export PKG="$(dpkg-deb -f "$FIXTURE/baseline.deb" Package)"
+          export OLD="$(dpkg-deb -f "$FIXTURE/baseline.deb" Version)"
+          export NEW="$(dpkg-deb -f "$FIXTURE/candidate.deb" Version)"
+          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
+          dpkg --compare-versions "$NEW" gt "$OLD"
+          sudo -n true
+          mkdir -p "$RUNNER_TEMP/qa-path" "$RUNNER_TEMP/qa-home"
+          ln -s "$(command -v sudo)" "$RUNNER_TEMP/qa-path/sudo"
+          # The installed app runs as the normal runner user. PATH intentionally selects
+          # its native terminal-sudo fallback; no mock installer or GUI authorization claim.
+          export APP_PATH="$RUNNER_TEMP/qa-path"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/qa-home/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/qa-home/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/qa-home/cache"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+          python3 -m http.server 38765 --bind 127.0.0.1 --directory "$FIXTURE" >"$PROOF/fixture-http.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
+          cat >"$RUNNER_TEMP/qa-ui.sh" <<'SH'
+          set -euo pipefail
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          openbox --sm-disable >"$PROOF/window-manager.log" 2>&1 &
+          wm=$!
+          trap 'kill "$wm" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id' && break
+            sleep 0.3
+          done
+          app=/usr/bin/lanora-desktop
+          existing_window() {
+            xdotool search --onlyvisible --name '^LANORA$' 2>/dev/null | tail -n 1
+          }
+          for_window() {
+            for _ in $(seq 1 60); do
+              W=$(existing_window || true)
+              if [[ -n "$W" ]]; then
+                xdotool windowactivate --sync "$W"
+                return
+              fi
+              sleep 0.5
+            done
+            return 1
+          }
+          start_app() {
+            env PATH="$APP_PATH" "$app" >>"$PROOF/native-app.log" 2>&1 &
+            A=$!
+            for_window
+          }
+          snap() {
+            W=$(existing_window || true)
+            [[ -n "$W" ]] || return 1
+            import -window "$W" "$PROOF/$1.png" 2>>"$PROOF/native-app.log"
+            tesseract "$PROOF/$1.png" stdout --psm 11 2>/dev/null >"$PROOF/$1.txt"
+          }
+          wait_text() {
+            local name="$1" pattern="$2"
+            for _ in $(seq 1 45); do
+              if snap "$name" && grep -Eiq "$pattern" "$PROOF/$name.txt"; then
+                echo "PASS: $name" | tee -a "$PROOF/results.txt"
+                return
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          click_rel() {
+            xdotool mousemove --window "$W" "$1" "$2" click --clearmodifiers 1
+          }
+          click_words() {
+            local literal="$1"
+            local xy
+            xy=$(tesseract "$PROOF/visible-action.png" stdout --psm 11 tsv 2>/dev/null | python3 -c '
+          import csv,sys
+          token = sys.argv[1].casefold().split()
+          lines = {}
+          for r in csv.DictReader(sys.stdin, delimiter="\t"):
+              if not r["text"].strip(): continue
+              key=tuple(r[k] for k in ("block_num","par_num","line_num"))
+              lines.setdefault(key,[]).append(r)
+          for words in lines.values():
+              for i in range(len(words)-len(token)+1):
+                  rows=words[i:i+len(token)]
+                  if [r["text"].casefold().strip(".,:…") for r in rows] == token:
+                      left=int(rows[0]["left"]); right=int(rows[-1]["left"])+int(rows[-1]["width"])
+                      print((left+right)//2, int(rows[0]["top"])+int(rows[0]["height"])//2)
+                      raise SystemExit(0)
+          raise SystemExit(1)
+          ' "$literal")
+            read -r px py <<<"$xy"
+            click_rel "$px" "$py"
+          }
+          start_app
+          xdotool windowsize --sync "$W" 760 900
+          xdotool windowmove --sync "$W" 0 0
+          sleep 5
+          click_rel 252 371
+          click_rel 380 503
+          xdotool key ctrl+a
+          xdotool type --clearmodifiers --delay 15 'Upgrade Tester'
+          click_rel 573 690
+          sleep 1
+          xdotool key Tab Tab Tab Return
+          wait_text profile-pre 'Upgrade[[:space:]]+Tester'
+          xdotool key alt+F4
+          for _ in $(seq 1 30); do
+            kill -0 "$A" 2>/dev/null || break
+            sleep 0.3
+          done
+          if kill -0 "$A" 2>/dev/null; then echo 'Baseline did not close normally'; exit 1; fi
+          wait "$A"
+          python3 - "$FIXTURE" <<'PY'
+          import json, pathlib, sys
+          fixture=pathlib.Path(sys.argv[1])
+          item={"signature": (fixture/"candidate.deb.sig").read_text().strip(), "url":"http://127.0.0.1:38765/candidate.deb"}
+          manifest={"version":"0.3.0-alpha.3", "notes":"Isolated QA update", "platforms":{"linux-x86_64":item, "linux-x86_64-deb":item}}
+          (fixture/"manifest.json").write_text(json.dumps(manifest))
+          PY
+          start_app
+          wait_text visible-action 'Update available'
+          cp "$PROOF/visible-action.png" "$PROOF/update-available.png"
+          if ! click_words 'Update available'; then click_words 'View update details'; fi
+          wait_text visible-action 'Install update'
+          cp "$PROOF/visible-action.png" "$PROOF/update-explicit-consent.png"
+          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
+          click_words 'Install update'
+          wait_text restart-confirmed 'Update confirmed.*LANORA|LANORA is now running'
+          grep -Eiq 'alpha[.]3' "$PROOF/restart-confirmed.txt"
+          ! grep -Eiq 'not confirmed|could not be installed' "$PROOF/restart-confirmed.txt"
+          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$NEW"
+          core=$(dpkg -L "$PKG" | grep '/easytier-core$')
+          getcap "$core" | grep 'cap_net_admin'
+          xdotool key Escape
+          wait_text profile-post 'Upgrade[[:space:]]+Tester'
+          grep -F 'GET /candidate.deb HTTP/' "$PROOF/fixture-http.log"
+          echo "PASS: native LANORA updater installed $OLD -> $NEW, relaunched and saved the profile" | tee -a "$PROOF/results.txt"
+          grep -F "upgrade $PKG:" /var/log/dpkg.log | tail -n 2 | tee -a "$PROOF/results.txt"
+          SH
+          timeout 300 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24' bash "$RUNNER_TEMP/qa-ui.sh"
+      - name: Upload screenshots and logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-installed-upgrade-proof
+          retention-days: 7
+          path: proof/
