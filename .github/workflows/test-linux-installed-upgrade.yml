@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: e0b60e6b349860c5e122e98b10e53e1f6c7d90be
+          ref: fc4c8e0b9556a2b8095166faa743e52696fab2ed
           path: candidate
           persist-credentials: false
       - uses: actions/checkout@v7
@@ -162,7 +162,10 @@ jobs:
             return 1
           }
           click_rel() {
-            xdotool mousemove --window "$W" "$1" "$2" click --clearmodifiers 1
+            xdotool windowactivate --sync "$W"
+            xdotool mousemove --sync "$1" "$2"
+            xdotool getmouselocation
+            xdotool click --clearmodifiers 1
           }
           click_words() {
             local literal="$1"
@@ -214,9 +217,21 @@ jobs:
           (fixture/"manifest.json").write_text(json.dumps(manifest))
           PY
           start_app
+          xdotool windowsize --sync "$W" 1100 760
+          xdotool windowmove --sync "$W" 0 0
+          sleep 0.3
+          xdotool getwindowgeometry "$W" | tee -a "$PROOF/results.txt"
           wait_text visible-action 'Update available'
           cp "$PROOF/visible-action.png" "$PROOF/update-available.png"
-          if ! click_words 'Update available'; then click_words 'View update details'; fi
+          # The verified native screenshot sets the action inside the toast's right-hand button.
+          click_rel 1008 98
+          sleep 1
+          snap visible-action
+          if ! grep -Eiq 'Install update' "$PROOF/visible-action.txt"; then
+            click_rel 169 28
+            wait_text visible-action 'Check for Updates'
+            click_words 'Check for Updates'
+          fi
           wait_text visible-action 'Install update'
           cp "$PROOF/visible-action.png" "$PROOF/update-explicit-consent.png"
           test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
