@@ -1,0 +1,53 @@
+name: LANORA verify actual merged TypeScript 7 build
+
+on:
+  push:
+    branches: ['test/lanora-fresh-pr-review-20261207']
+    paths: ['.github/workflows/test-typescript-7-postmerge.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  exact-build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: '05d847b652785d321a65656c934cb843d84138cb'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact merged source and expected candidate blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '05d847b652785d321a65656c934cb843d84138cb'
+          git fetch origin 3467c843a7c01b1a9ee0a69e873e4e31e6cab1bb
+          test "$(git rev-parse FETCH_HEAD)" = '3467c843a7c01b1a9ee0a69e873e4e31e6cab1bb'
+          expected="$(printf '%s\n' apps/desktop/package-lock.json apps/desktop/package.json apps/desktop/src/vite-env.d.ts)"
+          test "$(git diff --name-only '52015642210bd71f6a308d8f3e2727e1422c2752' HEAD)" = "$expected"
+          for path in apps/desktop/package-lock.json apps/desktop/package.json apps/desktop/src/vite-env.d.ts; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "FETCH_HEAD:$path")"
+          done
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install and exercise compiler, client tests and production bundle
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm ci
+          npm exec -- tsc --version | grep -F '7.0.2'
+          npm test
+          npm run build
+          test -s dist/index.html
+          git diff --exit-code -- package-lock.json package.json src/vite-env.d.ts
+          echo "PASS: exact TypeScript 7 replacement builds and runs client tests"
