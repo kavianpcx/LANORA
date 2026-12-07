@@ -51,3 +51,14 @@ jobs:
         run: cp .env.example .env
       - name: Validate Compose configuration
         run: docker compose config --quiet
+
+  api-image-check:
+    name: Build server API image without publishing
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build API Docker image
+        run: docker build --file deploy/docker/api.Dockerfile --tag lanora-api:ci .
