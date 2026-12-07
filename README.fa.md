@@ -7,8 +7,7 @@
 
 LANORA برنامه‌ای متن‌باز و خودمیزبان برای بازی‌های دارای قابلیت LAN است. یک نفر سرور را روی VPS لینوکس اجرا می‌کند. بازیکنان برنامه را نصب می‌کنند، نشانی سرور را وارد می‌کنند و فقط اگر صاحب سرور لازم بداند رمز می‌زنند. حساب کاربری یا وب‌سایت لازم نیست.
 
-> **وضعیت: آلفای آزمایشی.** آخرین نسخهٔ منتشرشده `v0.3.0-alpha.2` است و شامل بسته‌های امضاشدهٔ ویندوز و Debian و مانیفست به‌روزرسانی Tauri است. تست‌های رابط و Rust، شبکهٔ ایزولهٔ Linux، API و فرمان‌های VPS، ساخت/نصب/اجرای بسته‌های ویندوز و Linux، checksum و امضای به‌روزرسانی در CI موفق شدند. نسخهٔ `v0.2.0-alpha.8` به‌روزرسانی‌گر ندارد؛ بنابراین نصب نخستین نسخهٔ دارای به‌روزرسانی‌گر باید دستی انجام شود. به‌روزرسانی و راه‌اندازی دوباره بین دو نصب واقعی، بازی از دو رایانهٔ ویندوز در شبکهٔ عمومی، عبور ترافیک بازی از ویندوز، P2P مستقیم و کشف خودکار بازی‌ها هنوز تأیید نشده‌اند.
-> نسخهٔ در حال آزمون `v0.3.0-alpha.3` است. پیوندهای دانلود تا زمان انتشار همچنان به نسخهٔ فعلی اشاره می‌کنند.
+> **وضعیت: آلفای آزمایشی.** نسخهٔ `v0.3.0-alpha.3` با بسته‌های امضاشدهٔ ویندوز و لینوکس منتشر شده است. ارتقا از `v0.3.0-alpha.2` با همین بسته‌ها در Windows و Ubuntu 24.04 روی محیط‌های آزمایشی موفق بود؛ نسخهٔ جدید پس از نصب باز شد و پروفایل باقی ماند. بازی از دو رایانهٔ ویندوز در شبکهٔ عمومی، P2P مستقیم و کشف خودکار بازی‌ها هنوز تأیید نشده‌اند.
 >
 > **محدودیت امنیتی:** تغییر سیاست رمز، نشست‌های API را باطل و هویت شبکهٔ فعلی را عوض می‌کند؛ اما نمی‌تواند کلاینت تغییریافته‌ای را که به شبکهٔ قدیمی EasyTier وصل است مجبور به قطع کند. پس از تغییر سیاست از همهٔ بازیکنان بخواهید کامل قطع شوند و دوباره وصل شوند.
 
@@ -54,11 +53,13 @@ bash scripts/server.sh player-auth disable
 
 ## دانلود و اتصال بازیکنان
 
-پیوندهای زیر به نسخهٔ آزمایشی `v0.3.0-alpha.2` اشاره می‌کنند. هر دو بسته امضا شده‌اند و checksum و امضاهای جداگانه در انتشار قرار دارند. مانیفست زندهٔ به‌روزرسانی برنامه در [اینجا](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json) منتشر شده است.
+پیوندهای زیر به نسخهٔ آزمایشی `v0.3.0-alpha.3` اشاره می‌کنند. هر دو بسته امضا شده‌اند و checksum و امضاهای جداگانه در انتشار قرار دارند. مانیفست زندهٔ به‌روزرسانی برنامه در [اینجا](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json) منتشر شده است.
 
-- **ویندوز ۱۰/۱۱، x64:** [دانلود نصب‌کننده](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe.sig)
-- **لینوکس x64 (Debian/Ubuntu):** [دانلود بستهٔ .deb](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb.sig)
-- [یادداشت انتشار و همهٔ فایل‌ها](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.2)
+- **ویندوز ۱۰/۱۱، x64:** [دانلود نصب‌کننده](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sig)
+- **لینوکس x64 (.deb):** [دانلود بستهٔ .deb](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sig)
+- [یادداشت انتشار و همهٔ فایل‌ها](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.3)
+
+بستهٔ لینوکس amd64 روی Ubuntu 24.04 آزموده شده و به glibc 2.39 یا جدیدتر نیاز دارد.
 
 ۱. برنامه را نصب و باز کنید. نام نمایشی انتخاب کنید؛ ثبت‌نام لازم نیست.
 ۲. نشانی سرور را وارد کنید و **Connect** را بزنید. فقط اگر سرور رمز بخواهد، LANORA آن را می‌پرسد.
@@ -67,7 +68,7 @@ bash scripts/server.sh player-auth disable
 
 کشف خودکار LAN برای همهٔ بازی‌ها تضمین نمی‌شود. بازی‌هایی که به Broadcast یا Multicast نیاز دارند ممکن است به اتصال با Direct IP احتیاج داشته باشند.
 
-پنل تنظیمات آواتار، زبان و ظاهر را کنار هم نگه می‌دارد. برای تغییر نام نمایشی از منوی پروفایل نوار عنوان استفاده کنید. منوی نسخه، نسخهٔ نصب‌شده و گزینهٔ **بررسی به‌روزرسانی** را نشان می‌دهد. نخستین نسخهٔ دارای به‌روزرسانی‌گر باید به‌صورت دستی روی `v0.2.0-alpha.8` نصب شود. CI بسته‌های ویندوز و Debian را ساخته، checksum و امضاهای Tauri را تأیید و مانیفست به‌روزرسانی را منتشر کرده است. آزمایش کامل به‌روزرسانی از یک نسخهٔ نصب‌شده به نسخهٔ جدید، راه‌اندازی دوباره و رد امضای نامعتبر هنوز روی نصب‌های واقعی ویندوز یا Linux انجام نشده است. نصب به‌روزرسانی پیش از قطع اتصال فعال LANORA از کاربر اجازه می‌گیرد.
+پنل تنظیمات آواتار، زبان و ظاهر را کنار هم نگه می‌دارد. نام نمایشی را می‌توانید از منوی پروفایل در نوار عنوان تغییر دهید. برای ارتقا از `v0.3.0-alpha.2`، منوی نسخه را باز کنید و **بررسی به‌روزرسانی** را بزنید؛ دانلود و نصب به تأیید شما نیاز دارد. نسخهٔ `v0.2.0-alpha.8` به‌روزرسانی‌گر ندارد و باید بستهٔ جدید را دستی نصب کنید.
 
 ## چه چیزهایی آزمایش شده‌اند؟
 

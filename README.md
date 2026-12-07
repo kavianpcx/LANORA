@@ -7,8 +7,7 @@
 
 LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-supported games over the internet. One person runs the server on a Linux VPS. Players install the desktop app, enter the server address, and provide a password only when the server owner requires one. There is no account and no website.
 
-> **Status: experimental alpha.** The latest published version is `v0.3.0-alpha.2`, with signed Windows and Debian packages and a Tauri updater manifest. CI passed frontend and native tests, isolated Linux networking tests, API/VPS command checks, Windows installer build/install/launch, Linux package build/install/launch, checksum checks, and updater signature verification. The `v0.2.0-alpha.8` app has no updater, so this first updater-enabled version must be installed manually. Installed-version update/restart behavior, Windows-to-Windows public-network play, Windows game traffic, direct P2P, and game-specific LAN discovery remain unverified.
-> The source candidate is `v0.3.0-alpha.3`; download links below stay on the published release until promotion.
+> **Status: experimental alpha.** `v0.3.0-alpha.3` is available for Windows and Linux with signed updater packages. Upgrades from installed `v0.3.0-alpha.2` passed on Windows and Ubuntu 24.04 test runners with the released packages, including relaunch and profile persistence. Public-network Windows multiplayer, direct P2P, and game-specific LAN discovery remain unverified.
 >
 > **Security limit:** Changing the player-password policy revokes API sessions and rotates the current network identity, but cannot force a modified client already connected to the old EasyTier overlay to disconnect. Ask all players to fully disconnect and rejoin after a policy change.
 
@@ -54,11 +53,13 @@ Disabling protection opens player access to anyone who can reach the server. Thi
 
 ## Download and connect as a player
 
-These links point to the `v0.3.0-alpha.2` prerelease. Both installers are signed, and the release includes SHA-256 checksums and detached signatures. The app’s live updater manifest is published at the [updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json).
+These links point to the `v0.3.0-alpha.3` prerelease. Both installers are signed, and the release includes SHA-256 checksums and detached signatures. The app’s live updater manifest is published at the [updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json).
 
-- **Windows 10/11 x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_x64-setup.exe.sig)
-- **Linux x64 (Debian/Ubuntu):** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2/LANORA_0.3.0-alpha.2_amd64.deb.sig)
-- [View release notes and all assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.2)
+- **Windows 10/11 x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sig)
+- **Linux x64 (.deb):** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sig)
+- [View release notes and all assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.3)
+
+The Linux amd64 package was tested on Ubuntu 24.04 and requires glibc 2.39 or newer.
 
 1. Install and open LANORA. Choose a display name; no signup is needed.
 2. Enter the server address and press **Connect**. LANORA asks for a password only when that server requires one.
@@ -67,7 +68,7 @@ These links point to the `v0.3.0-alpha.2` prerelease. Both installers are signed
 
 LAN discovery is not guaranteed for every game. Games that rely on broadcast or multicast may require Direct IP.
 
-The Settings panel keeps avatar, language, and appearance together. Edit your display name from the titlebar profile menu. The version menu shows the installed version and provides **Check for Updates**. The first updater-enabled build must be installed manually over `v0.2.0-alpha.8`. Release CI built the Windows and Debian packages, verified their checksums and Tauri updater signatures, and published the updater manifest. The complete installed-version update, restart, and invalid-signature rejection flows have not yet been tested on physical Windows or Linux installations. Installing an update asks before disconnecting an active LANORA network.
+The Settings panel groups avatar, language, and appearance. Edit your display name from the titlebar profile menu. To upgrade from `v0.3.0-alpha.2`, open the version menu and choose **Check for Updates**, then explicitly confirm installation. `v0.2.0-alpha.8` has no updater; install the new package manually.
 
 ## What has been tested
 
