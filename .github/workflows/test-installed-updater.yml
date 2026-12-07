@@ -96,8 +96,18 @@ jobs:
                 "LANORA_TEST_BASE=$baseInstaller" | Add-Content $env:GITHUB_ENV
               } else {
                 Copy-Item $installer.FullName (Join-Path $assets $installer.Name)
-                $builtExe = Get-Item src-tauri/target/release/lanora-desktop.exe
-                $expectedHash = (Get-FileHash $builtExe.FullName -Algorithm SHA256).Hash
+                $extract = Join-Path $env:RUNNER_TEMP 'lanora-signed-target-payload'
+                New-Item -ItemType Directory -Force $extract | Out-Null
+                $sevenZip = (Get-Command '7z.exe' -ErrorAction SilentlyContinue).Source
+                if (!$sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+                if (!(Test-Path $sevenZip)) { throw 'Preinstalled 7-Zip is unavailable' }
+                & $sevenZip x -y "-o$extract" $installer.FullName | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the exact signed NSIS package for binary identity validation' }
+                $payload = @(Get-ChildItem $extract -Recurse -Filter 'lanora-desktop.exe' -File)
+                if ($payload.Count -ne 1) { throw 'Signed NSIS package must have exactly one LANORA desktop executable' }
+                $expectedHash = (Get-FileHash $payload[0].FullName -Algorithm SHA256).Hash
+                $assetHash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
+                Write-Output ("TARGET_IDENTITIES: signed_bundle_sha256={0}; bundled_executable_sha256={1}" -f $assetHash, $expectedHash)
                 "LANORA_TEST_TARGET_BINARY_HASH=$expectedHash" | Add-Content $env:GITHUB_ENV
                 $signature = [IO.File]::ReadAllText("$($installer.FullName).sig").Trim()
                 $manifest = @{
@@ -281,6 +291,7 @@ jobs:
             $newProcess = Get-Process -Id $newWindow.Current.ProcessId
             if ($newProcess.Id -eq $original.Id) { throw 'Original process still owns the window' }
             if ($newProcess.Path -ne $app.FullName) { throw 'Relaunched executable was not in the original install location' }
+            Write-Output ("RELAUNCHED: old_pid={0}; new_pid={1}; session={2}; path={3}" -f $original.Id, $newProcess.Id, $newProcess.SessionId, $newProcess.Path)
             $installedHash = (Get-FileHash $newProcess.Path -Algorithm SHA256).Hash
             if ($installedHash -ne $env:LANORA_TEST_TARGET_BINARY_HASH) { throw 'Auto-relaunched executable hash differs from the signed target bundle build' }
             Write-Output 'PASS: new process at original install location matches exact target executable SHA-256'
