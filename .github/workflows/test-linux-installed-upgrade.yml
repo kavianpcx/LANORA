@@ -27,7 +27,9 @@ jobs:
       - name: Install Linux build and desktop QA tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libcap2-bin xvfb xauth xdotool imagemagick openbox x11-utils dbus-x11 tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libcap2-bin xvfb xauth xdotool imagemagick openbox x11-utils dbus-x11 tesseract-ocr tesseract-ocr-eng webkit2gtk-driver
+      - name: Install supported Tauri WebKitWebDriver proxy
+        run: cargo install tauri-driver --version 2.2.0 --locked
       - name: Build signed baseline and candidate Debian packages with one disposable key
         env:
           VITE_LANORA_UPDATES_ENABLED: 'true'
@@ -96,6 +98,8 @@ jobs:
           sudo -n true
           mkdir -p "$RUNNER_TEMP/qa-path" "$RUNNER_TEMP/qa-home"
           ln -s "$(command -v sudo)" "$RUNNER_TEMP/qa-path/sudo"
+          export DRIVER="$(command -v tauri-driver)"
+          export WEBKIT_DRIVER="$(command -v WebKitWebDriver)"
           # The installed app runs as the normal runner user. PATH intentionally selects
           # its native terminal-sudo fallback; no mock installer or GUI authorization claim.
           export APP_PATH="$RUNNER_TEMP/qa-path"
@@ -216,26 +220,49 @@ jobs:
           manifest={"version":"0.3.0-alpha.3", "notes":"Isolated QA update", "platforms":{"linux-x86_64":item, "linux-x86_64-deb":item}}
           (fixture/"manifest.json").write_text(json.dumps(manifest))
           PY
-          start_app
-          xdotool windowsize --sync "$W" 1100 760
-          xdotool windowmove --sync "$W" 0 0
-          sleep 0.3
-          xdotool getwindowgeometry "$W" | tee -a "$PROOF/results.txt"
-          wait_text visible-action 'Update available'
-          cp "$PROOF/visible-action.png" "$PROOF/update-available.png"
-          # The verified native screenshot sets the action inside the toast's right-hand button.
-          click_rel 1008 98
-          sleep 1
-          snap visible-action
-          if ! grep -Eiq 'Install update' "$PROOF/visible-action.txt"; then
-            click_rel 169 28
-            wait_text visible-action 'Check for Updates'
-            click_words 'Check for Updates'
-          fi
-          wait_text visible-action 'Install update'
-          cp "$PROOF/visible-action.png" "$PROOF/update-explicit-consent.png"
-          test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
-          click_words 'Install update'
+          env PATH="$APP_PATH" "$DRIVER" --native-driver "$WEBKIT_DRIVER" --port 4444 --native-port 4445 >"$PROOF/webdriver.log" 2>&1 &
+          driver_pid=$!
+          trap 'kill "$wm" "$driver_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS --max-time 1 http://127.0.0.1:4444/status >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 - "$PROOF" "$PKG" "$OLD" <<'PY'
+          import base64, json, pathlib, subprocess, sys, time, urllib.request
+          proof, package, old = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          def request(route, body=None, seconds=8):
+              target="http://127.0.0.1:4444"+route
+              payload=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request(target, data=payload,headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=seconds) as response:
+                  return json.load(response)["value"]
+          response=request("/session",{"capabilities":{"alwaysMatch":{"tauri:options":{"application":"/usr/bin/lanora-desktop"}}}},30)
+          route="/session/"+response["sessionId"]
+          def execute(script, *args):
+              return request(route+"/execute/sync", {"script":script,"args":list(args)})
+          def until(script, label, *args):
+              for _ in range(40):
+                  if execute(script,*args): return
+                  time.sleep(.5)
+              visible=execute("return document.body.innerText")
+              (proof/"webdriver-visible.txt").write_text(visible)
+              raise RuntimeError(f"{label} was not shown")
+          def screenshot(name):
+              (proof/(name+".png")).write_bytes(base64.b64decode(request(route+"/screenshot")))
+          until("return Boolean(document.querySelector('.app-update-toast'))","update notice")
+          assert execute("return document.querySelector('.app-update-toast').textContent.includes('0.3.0-alpha.3')")
+          screenshot("webdriver-update-notice")
+          execute("document.querySelector('.app-update-toast').click(); return true")
+          until("return Boolean(document.querySelector('dialog[open] .app-dialog-update'))","installed-app update dialog")
+          assert execute("return [...document.querySelectorAll('dialog[open] button')].some(b => b.innerText.trim() === 'Install update' && !b.disabled)")
+          assert subprocess.check_output(["dpkg-query","-W","-f=${Version}",package],text=True)==old
+          screenshot("webdriver-install-consent")
+          print("PASS: actual installed app displayed update and explicit consent before package modification",flush=True)
+          try:
+              assert execute("const b=[...document.querySelectorAll('dialog[open] button')].find(b=>b.innerText.trim()=== 'Install update' && !b.disabled); if(!b)return false; b.click(); return true")
+          except (TimeoutError, ConnectionResetError):
+              print("WebDriver transport closed during install; local package and GUI assertions remain mandatory",flush=True)
+          PY
           wait_text restart-confirmed 'Update confirmed.*LANORA|LANORA is now running'
           grep -Eiq 'alpha[.[:space:]]*3' "$PROOF/restart-confirmed.txt"
           ! grep -Eiq 'not confirmed|could not be installed' "$PROOF/restart-confirmed.txt"
