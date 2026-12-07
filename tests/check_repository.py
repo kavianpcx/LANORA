@@ -15,7 +15,9 @@ assert updater.get('requireSignedVersion') is True
 assert tauri['version']==version
 nsis=tauri['bundle']['windows']['nsis']
 assert nsis['installMode']=='currentUser'
-assert nsis['displayLanguageSelector'] is True
+# Tauri CLI 2.12.4 opens the language picker before checking passive/update mode.
+# Retain English/Farsi resources below, but let NSIS select using the OS language.
+assert nsis['displayLanguageSelector'] is False, 'passive Windows updates must not wait on a language chooser'
 assert 'icons/icon.ico' in tauri['bundle']['icon']
 assert {'English','Farsi'} <= set(nsis['languages'])
 for key, size in [('headerImage',(150,57)),('sidebarImage',(164,314))]:
