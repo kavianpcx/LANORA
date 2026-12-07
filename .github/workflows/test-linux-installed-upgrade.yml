@@ -140,7 +140,12 @@ jobs:
             W=$(existing_window || true)
             [[ -n "$W" ]] || return 1
             import -window "$W" "$PROOF/$1.png" 2>>"$PROOF/native-app.log"
-            tesseract "$PROOF/$1.png" stdout --psm 11 2>/dev/null >"$PROOF/$1.txt"
+            convert "$PROOF/$1.png" -resize 200% "$PROOF/$1-ocr.png"
+            tesseract "$PROOF/$1-ocr.png" stdout --psm 11 2>/dev/null >"$PROOF/$1.txt"
+            local width
+            width=$(identify -format '%w' "$PROOF/$1.png")
+            convert "$PROOF/$1.png" -crop "${width}x56+0+0" +repage -resize 300% -colorspace Gray -negate -contrast-stretch 1%x1% "$PROOF/$1-title.png"
+            tesseract "$PROOF/$1-title.png" stdout --psm 7 2>/dev/null >>"$PROOF/$1.txt"
           }
           wait_text() {
             local name="$1" pattern="$2"
@@ -151,6 +156,9 @@ jobs:
               fi
               sleep 1
             done
+            echo "FAIL: expected '$pattern' at checkpoint $name"
+            [[ ! -f "$PROOF/$name.txt" ]] || cat "$PROOF/$name.txt"
+            cat "$PROOF/native-app.log" "$PROOF/fixture-http.log" || true
             return 1
           }
           click_rel() {
@@ -159,7 +167,7 @@ jobs:
           click_words() {
             local literal="$1"
             local xy
-            xy=$(tesseract "$PROOF/visible-action.png" stdout --psm 11 tsv 2>/dev/null | python3 -c '
+            xy=$(tesseract "$PROOF/visible-action-ocr.png" stdout --psm 11 tsv 2>/dev/null | python3 -c '
           import csv,sys
           token = sys.argv[1].casefold().split()
           lines = {}
@@ -172,7 +180,7 @@ jobs:
                   rows=words[i:i+len(token)]
                   if [r["text"].casefold().strip(".,:…") for r in rows] == token:
                       left=int(rows[0]["left"]); right=int(rows[-1]["left"])+int(rows[-1]["width"])
-                      print((left+right)//2, int(rows[0]["top"])+int(rows[0]["height"])//2)
+                      print((left+right)//4, (int(rows[0]["top"])+int(rows[0]["height"])//2)//2)
                       raise SystemExit(0)
           raise SystemExit(1)
           ' "$literal")
@@ -214,18 +222,20 @@ jobs:
           test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$OLD"
           click_words 'Install update'
           wait_text restart-confirmed 'Update confirmed.*LANORA|LANORA is now running'
-          grep -Eiq 'alpha[.]3' "$PROOF/restart-confirmed.txt"
+          grep -Eiq 'alpha[.[:space:]]*3' "$PROOF/restart-confirmed.txt"
           ! grep -Eiq 'not confirmed|could not be installed' "$PROOF/restart-confirmed.txt"
           test "$(dpkg-query -W -f='${Version}' "$PKG")" = "$NEW"
           core=$(dpkg -L "$PKG" | grep '/easytier-core$')
           getcap "$core" | grep 'cap_net_admin'
+          W=$(existing_window)
+          xdotool windowactivate --sync "$W"
           xdotool key Escape
           wait_text profile-post 'Upgrade[[:space:]]+Tester'
           grep -F 'GET /candidate.deb HTTP/' "$PROOF/fixture-http.log"
           echo "PASS: native LANORA updater installed $OLD -> $NEW, relaunched and saved the profile" | tee -a "$PROOF/results.txt"
           grep -F "upgrade $PKG:" /var/log/dpkg.log | tail -n 2 | tee -a "$PROOF/results.txt"
           SH
-          timeout 300 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24' bash "$RUNNER_TEMP/qa-ui.sh"
+          timeout 300 xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- bash "$RUNNER_TEMP/qa-ui.sh"
       - name: Upload screenshots and logs only
         if: always()
         uses: actions/upload-artifact@v4
