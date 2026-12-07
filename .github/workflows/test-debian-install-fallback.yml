@@ -1,0 +1,56 @@
+name: Verify LANORA test Debian package install and GUI (no publishing)
+on:
+  push:
+    branches: ['test/lanora-debian-install-fallback-20261207']
+    paths: ['.github/workflows/test-debian-install-fallback.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install-launch:
+    name: Install and launch LANORA (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'debian:12']
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-deb
+          path: candidate
+          run-id: 47883580759
+          github-token: ${{ github.token }}
+      - name: Install verified test bundle and observe its visible window
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          shopt -s nullglob
+          files=( "$PWD"/candidate/*.deb )
+          test "${#files[@]}" -eq 1
+          deb="${files[0]}"
+          pkg="$(dpkg-deb -f "$deb" Package)"
+          echo "Package: $pkg $(dpkg-deb -f "$deb" Version) $(dpkg-deb -f "$deb" Architecture)"
+          apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=2 update
+          apt-get -o Acquire::http::Timeout=15 -o Acquire::Retries=2 install -y --no-install-recommends xvfb xauth xdotool dbus-x11 "$deb"
+          dpkg-query -W -f='${db:Status-Status}\n' "$pkg" | grep -qx installed
+          test -x /usr/bin/lanora-desktop
+          core="$(dpkg -L "$pkg" | grep -m 1 '/easytier-core$')"
+          test -f "$core"
+          getcap "$core" | grep -E 'cap_net_admin,cap_net_raw=ep$'
+          useradd --create-home lanora-smoke
+          install -d -m 0700 -o lanora-smoke /tmp/lanora-smoke-runtime
+          runuser -u lanora-smoke -- env HOME=/home/lanora-smoke XDG_RUNTIME_DIR=/tmp/lanora-smoke-runtime dbus-run-session -- xvfb-run -a bash -euo pipefail -c '
+            /usr/bin/lanora-desktop >/tmp/lanora-smoke.log 2>&1 &
+            app=$!
+            trap "kill $app 2>/dev/null || true; cat /tmp/lanora-smoke.log" EXIT
+            window="$(timeout 40s xdotool search --sync --onlyvisible --name "^LANORA$" | head -n 1)"
+            test -n "$window"
+            kill -0 "$app"
+            echo "Observed visible window: $(xdotool getwindowname "$window")"
+          '
