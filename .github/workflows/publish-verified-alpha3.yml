@@ -1,0 +1,167 @@
+name: Publish verified LANORA alpha.3
+on:
+  push:
+    branches: [publish/lanora-v0.3.0-alpha.3]
+    paths: [.github/workflows/publish-verified-alpha3.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: lanora-alpha-channel-promote
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CANDIDATE: fc4c8e0b9556a2b8095166faa743e52696fab2ed
+      PREVIOUS: 252779a7373d56df93c5813f185471949c3f7032
+      STAGE_RUN: '47938902526'
+      STAGE_WORKFLOW_SHA: 3e6f703950d445e6532d82adc86dceef2e8753ca
+      WINDOWS_TEST_RUN: '47940037920'
+      WINDOWS_TEST_HEAD: 6a2c5683df8155c5b475ba560ec1eb8a47c203f1
+      LINUX_TEST_RUN: '47942356203'
+      LINUX_TEST_HEAD: c6be3163f8df459ae85621239339de094addc00a
+      VERSION: 0.3.0-alpha.3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc4c8e0b9556a2b8095166faa743e52696fab2ed
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gate exact source, isolated signing and production artifact verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$PREVIOUS" "$CANDIDATE"
+          test "$(git ls-remote origin refs/heads/release/0.2.x | cut -f1)" = "$PREVIOUS"
+          test "$(node -p "require('./apps/desktop/package.json').version")" = "$VERSION"
+          test -s "docs/releases/$VERSION.md"
+          for id_sha in "$STAGE_RUN:$STAGE_WORKFLOW_SHA" "$WINDOWS_TEST_RUN:$WINDOWS_TEST_HEAD" "$LINUX_TEST_RUN:$LINUX_TEST_HEAD"; do
+            id="${id_sha%%:*}"; sha="${id_sha#*:}"
+            gh api "repos/$repo/actions/runs/$id" | jq -e --arg sha "$sha" '.head_sha == $sha and .conclusion == "success"'
+          done
+      - name: Retrieve exact signed binaries and checksums from tested stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          get_archive() {
+            local id="$1" digest="$2" artifact="$3"
+            gh api "repos/$repo/actions/artifacts/$id" | jq -e --arg name "$artifact" --arg digest "sha256:$digest" --argjson run "$STAGE_RUN" --arg head "$STAGE_WORKFLOW_SHA" '.name == $name and .digest == $digest and .expired == false and .workflow_run.id == $run and .workflow_run.head_sha == $head'
+            gh api "repos/$repo/actions/artifacts/$id/zip" > "$artifact.archive"
+            printf '%s  %s\n' "$digest" "$artifact.archive" | sha256sum --strict --check
+          }
+          get_archive 16111384642 c6b9ac0d5d8cef29f03450505edbbdde66a2915ee8f6c3bd20bb512fa841ad11 lanora-windows-x64-prerelease
+          get_archive 16111394777 ac8063e82f1418484025573c07e013190acea48d01f4992b76ef53a2bf3f79c4 lanora-windows-x64-updater-signature
+          get_archive 16113767889 5c1a128835d44a0154d9fd70729cfaf06bc8916d02ad8b0d8a08939fee0c471e lanora-linux-x64-prerelease
+          mkdir pub
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import os, re, shutil
+          v=os.environ['VERSION']
+          win=f'LANORA_{v}_x64-setup.exe'
+          deb=f'LANORA_{v}_amd64.deb'
+          packages={
+              'lanora-windows-x64-prerelease': [win,win+'.sha256'],
+              'lanora-windows-x64-updater-signature': [win+'.sig',win+'.sig.sha256'],
+              'lanora-linux-x64-prerelease': [deb,deb+'.sha256',deb+'.sig',deb+'.sig.sha256'],
+          }
+          for archive, names in packages.items():
+              with ZipFile(archive+'.archive') as f:
+                  for name in names:
+                      hits=[x for x in f.infolist() if not x.is_dir() and PurePosixPath(x.filename).name==name]
+                      assert len(hits)==1, (name,hits)
+                      with f.open(hits[0]) as src, open(Path('pub',name),'xb') as dst:
+                          shutil.copyfileobj(src,dst)
+          for asset in (win,win+'.sig',deb,deb+'.sig'):
+              line=Path('pub',asset+'.sha256').read_text(encoding='ascii').strip()
+              m=re.fullmatch(r'[0-9a-f]{64} [ *]([A-Za-z0-9._-]+)',line)
+              assert m and m[1]==asset, (asset,line)
+          PY
+          (cd pub && sha256sum --strict --check ./*.sha256)
+          printf '%s  %s\n' '8f21ece56d7ceb219b7a5157554b217261daf9e66dde902efe57fb103428cf98' "pub/LANORA_${VERSION}_x64-setup.exe" | sha256sum --strict --check
+          printf '%s  %s\n' '648d9cde63d79122d63468d1b323b050a2c8a16285408afce0cc7aa923cb984c' "pub/LANORA_${VERSION}_amd64.deb" | sha256sum --strict --check
+          printf '%s  %s\n' 'ac3335de89e3681028480393d0461c8f33dc96cc1350d41f88fb67c0458fcdaf' "pub/LANORA_${VERSION}_x64-setup.exe.sig" | sha256sum --strict --check
+          printf '%s  %s\n' 'b72d786492e60093e763fc2e9baf0dfe7ef1a4176573ca888fb724d4056d8837' "pub/LANORA_${VERSION}_amd64.deb.sig" | sha256sum --strict --check
+          test "$(dpkg-deb -f pub/*.deb Version)" = "$VERSION"
+      - name: Validate production signatures and manifest without writing release
+        env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_UPDATER_PUBLIC_KEY"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends minisign
+          printf '%s' "$TAURI_UPDATER_PUBLIC_KEY" | base64 --decode > "$RUNNER_TEMP/lanora.pub"
+          win="pub/LANORA_${VERSION}_x64-setup.exe"
+          deb="pub/LANORA_${VERSION}_amd64.deb"
+          for f in "$win" "$deb"; do
+            base64 --decode "$f.sig" > "$RUNNER_TEMP/lanora.sig"
+            minisign -Vm "$f" -x "$RUNNER_TEMP/lanora.sig" -p "$RUNNER_TEMP/lanora.pub"
+          done
+          python3 scripts/generate_updater_manifest.py --version "$VERSION" --notes "docs/releases/$VERSION.md" --artifact "$win" --signature "$win.sig" --linux-artifact "$deb" --linux-signature "$deb.sig" --release-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" --output pub/latest.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          v=os.environ['VERSION']; repo=os.environ['GITHUB_REPOSITORY']
+          values=json.loads(Path('pub/latest.json').read_text())
+          assert values['version']==v
+          assert set(values['platforms'])=={'windows-x86_64','linux-x86_64'}
+          for k,n in {'windows-x86_64': f'LANORA_{v}_x64-setup.exe','linux-x86_64': f'LANORA_{v}_amd64.deb'}.items():
+              row=values['platforms'][k]
+              assert row['url']==f'https://github.com/{repo}/releases/download/v{v}/{n}'
+              assert row['signature']==Path('pub',n+'.sig').read_text().strip()
+          PY
+          (cd pub && sha256sum latest.json > latest.json.sha256)
+      - name: Draft, verify asset digests, and publish alpha prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          tag="v$VERSION"
+          test "$(git ls-remote origin refs/heads/release/0.2.x | cut -f1)" = "$PREVIOUS"
+          test "$(gh api "repos/$repo/releases?per_page=100" | jq --arg tag "$tag" 'any(.[];.tag_name == $tag)')" = false
+          test -z "$(gh api "repos/$repo/git/matching-refs/tags/$tag" -q '.[]|.ref')"
+          gh release create "$tag" pub/* --draft --prerelease --latest=false --target "$CANDIDATE" --title "LANORA $VERSION" --notes-file "docs/releases/$VERSION.md"
+          release="$(gh api "repos/$repo/releases?per_page=100" | jq -e --arg tag "$tag" 'map(select(.tag_name == $tag)) | select(length == 1) | .[0] | select(.draft and .prerelease)')"
+          rid="$(jq -er .id <<< "$release")"
+          for i in $(seq 1 5); do
+            gh api "repos/$repo/releases/$rid/assets" > asset-list.json
+            if jq -e 'length == 10 and all(.[]; .state == "uploaded" and (.digest | type) == "string")' asset-list.json; then
+              break
+            fi
+            sleep 5
+          done
+          jq -e 'length == 10' asset-list.json
+          for f in pub/*; do
+            name="${f##*/}"
+            hash="$(sha256sum "$f" | cut -d' ' -f1)"
+            jq -e --arg name "$name" --arg sha "sha256:$hash" 'any(.[]; .name == $name and .state == "uploaded" and .digest == $sha)' asset-list.json
+          done
+          test "$(git ls-remote origin refs/heads/release/0.2.x | cut -f1)" = "$PREVIOUS"
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh api "repos/$repo/releases/tags/$tag" | jq -e --arg sha "$CANDIDATE" '.draft == false and .prerelease == true and .target_commitish == $sha and (.assets | length) == 10'
+          test "$(gh api "repos/$repo/commits/$tag" -q .sha)" = "$CANDIDATE"
+      - name: Promote manifest only after public download verifies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/release/0.2.x | cut -f1)" = "$PREVIOUS"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/latest.json"
+          curl -fsSL --retry 4 --retry-all-errors "$url" > public-manifest.json
+          cmp -s public-manifest.json pub/latest.json
+          install -m 0644 pub/latest.json updates/alpha/latest.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add updates/alpha/latest.json
+          git commit -m "chore(updates): publish tested alpha $VERSION manifest"
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          gh auth setup-git
+          git push origin HEAD:refs/heads/release/0.2.x
+          test "$(git ls-remote origin refs/heads/release/0.2.x | cut -f1)" = "$(git rev-parse HEAD)"
