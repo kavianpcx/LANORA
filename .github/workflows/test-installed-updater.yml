@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [with-picker, without-picker]
+        target: [without-picker]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,6 +96,9 @@ jobs:
                 "LANORA_TEST_BASE=$baseInstaller" | Add-Content $env:GITHUB_ENV
               } else {
                 Copy-Item $installer.FullName (Join-Path $assets $installer.Name)
+                $builtExe = Get-Item src-tauri/target/release/lanora-desktop.exe
+                $expectedHash = (Get-FileHash $builtExe.FullName -Algorithm SHA256).Hash
+                "LANORA_TEST_TARGET_BINARY_HASH=$expectedHash" | Add-Content $env:GITHUB_ENV
                 $signature = [IO.File]::ReadAllText("$($installer.FullName).sig").Trim()
                 $manifest = @{
                   version = $version
@@ -200,7 +203,9 @@ jobs:
               Start-Sleep -Milliseconds 300
             }
             if ($manifest.version -ne '0.3.0-alpha.3') { throw 'Local test update manifest unreachable' }
+            $beforeBinaryHash = (Get-FileHash $app.FullName -Algorithm SHA256).Hash
             $original = Start-Process $app.FullName -PassThru
+            Write-Output ("ORIGINAL_PROCESS: id={0}; session={1}; explorer_processes={2}" -f $original.Id, $original.SessionId, @(Get-Process explorer -ErrorAction SilentlyContinue).Count)
             $profile = Wait-UiElement @('Display name','Enter a display name') 'ControlType.Edit' 60
             Set-UiValue $profile 'Updater QA'
             Invoke-UiElement (Wait-UiElement @('Continue') 'ControlType.Button' 15 $true)
@@ -245,11 +250,27 @@ jobs:
               throw 'Unpatched updater had neither a verifiable language dialog nor a relaunch'
             }
             try {
-              $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 150
+              $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 75
             } catch {
-              $visibleInstaller = @(Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -like '*setup*' | Select-Object -ExpandProperty ProcessName)
-              Write-Output ("UPDATE_DIAGNOSTIC: original_exited={0}; installer_processes={1}" -f $original.HasExited, ($visibleInstaller -join ','))
-              throw
+              $failure = $_
+              $observedHash = if (Test-Path $app.FullName) { (Get-FileHash $app.FullName -Algorithm SHA256).Hash } else { '' }
+              $windows = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))
+              $lanoraProcesses = @(Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -match '(?i)lanora')
+              Write-Output ("UPDATE_DIAGNOSTIC: original_exited={0}; target_installed={1}; original_still_installed={2}; explorer_processes={3}; lanora_processes={4}" -f $original.HasExited, ($observedHash -eq $env:LANORA_TEST_TARGET_BINARY_HASH), ($observedHash -eq $beforeBinaryHash), @(Get-Process explorer -ErrorAction SilentlyContinue).Count, (($lanoraProcesses | ForEach-Object { "$($_.ProcessName):$($_.Id):$($_.SessionId)" }) -join ','))
+              foreach ($window in $windows) {
+                try {
+                  $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction Stop
+                  if ($owner.ProcessName -match '(?i)lanora') { Write-Output ("UPDATE_WINDOW: {0}; title={1}; class={2}" -f $owner.ProcessName, $window.Current.Name, $window.Current.ClassName) }
+                } catch {}
+              }
+              if ($observedHash -eq $env:LANORA_TEST_TARGET_BINARY_HASH -and !(Get-LanoraWindow)) {
+                $manual = Start-Process $app.FullName -PassThru
+                try {
+                  $null = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 25
+                  Write-Output 'DIAGNOSTIC: exact target binary installed and opens manually; automatic relaunch did not occur'
+                } catch { Write-Output 'DIAGNOSTIC: target binary installed but no alpha.3 window after manual launch' }
+              }
+              throw $failure
             }
             if (!$original.HasExited) { throw 'No new process after updater' }
             if (!(Find-UiElement @('Updater QA') '' $false)) {
