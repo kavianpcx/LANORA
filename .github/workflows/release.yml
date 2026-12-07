@@ -101,7 +101,7 @@ jobs:
       - name: Build Windows NSIS installer
         working-directory: apps/desktop
         run: npm run tauri build -- --bundles nsis
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
@@ -152,7 +152,7 @@ jobs:
           test -n "$deb"
           dpkg-deb -c "$deb" | grep -q 'easytier-core'
           dpkg-deb --ctrl-tarfile "$deb" | tar -tf - | grep -q postinst
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-deb
           path: apps/desktop/src-tauri/target/release/bundle/deb/*.deb
@@ -173,7 +173,7 @@ jobs:
           platforms: linux/amd64
           tags: lanora-api:${{ github.ref_name }}
           outputs: type=docker,dest=/tmp/lanora-api.tar
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: api-image
           path: /tmp/lanora-api.tar
