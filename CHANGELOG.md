@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0-alpha.3 — Windows updater installation — 2026-12-07
+
+- Keep passive Windows updates from opening an installer language prompt. English and Farsi resources and the in-app language preference remain available.
+- Keep the Rust and JavaScript Tauri versions aligned and lock native build dependencies.
+
 ## 0.3.0-alpha.2 — Update consent and peer evidence — 2026-11-22
 
 - Open the update details dialog from the available-update notice without starting a download or installation. Installation still requires an explicit Install click.
