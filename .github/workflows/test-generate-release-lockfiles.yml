@@ -1,0 +1,38 @@
+name: LANORA generate candidate dependency lockfiles
+
+on:
+  push:
+    branches: ['test/lanora-alpha3-updater-fix-20261207']
+    paths: ['.github/workflows/test-generate-release-lockfiles.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  locks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve aligned npm and Cargo dependency metadata
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --save-exact @tauri-apps/api@2.13.0
+          cd src-tauri
+          cargo generate-lockfile
+          cargo tree --locked -p tauri --depth 0
+      - name: Emit tracked public dependency metadata for exact commit
+        run: |
+          set -euo pipefail
+          for pair in "CARGO apps/desktop/src-tauri/Cargo.lock" "NPM apps/desktop/package-lock.json" "PKG apps/desktop/package.json"; do
+            read -r type path <<< "$pair"
+            sha256sum "$path"
+            base64 -w960 "$path" | sed "s/^/LANORA_LOCK_$type /"
+          done
