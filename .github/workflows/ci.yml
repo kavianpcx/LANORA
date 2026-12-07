@@ -81,7 +81,7 @@ jobs:
           api="http://$(docker port "$container" 8080/tcp)/api/v1"
           curl -fsS --retry 15 --retry-delay 1 --retry-all-errors "$api/health" |
             jq -e '.status == "ok" and .service == "lanora-api"'
-          docker top "$container" -o uid | awk 'NR == 2 { ok = ($1 == 65532) } END { exit !ok }'
+          docker top "$container" -o pid,uid | awk 'NR == 2 { ok = ($2 == 65532) } END { exit !ok }'
           room=$(curl -fsS --json '{"name":"CI room","username":"Host"}' "$api/rooms")
           room_id=$(jq -er '.roomId | strings | select(length > 0)' <<< "$room")
           guest=$(jq -ce '{inviteCode: (.inviteCode | strings | select(length > 0)), username: "Guest"}' <<< "$room")
