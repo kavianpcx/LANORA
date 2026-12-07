@@ -1,0 +1,44 @@
+name: LANORA test API image (no publishing)
+
+on:
+  push:
+    branches: ['test/lanora-packaging-20261207']
+    paths: ['.github/workflows/test-api-image.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build-api-image:
+    name: Build server API image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Prepare and verify Go module checksums for this test build
+        working-directory: services/api
+        run: |
+          go mod tidy
+          go mod verify
+          go test -race ./...
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Linux amd64 API image archive
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/api.Dockerfile
+          platforms: linux/amd64
+          tags: lanora-api:test-20261207
+          outputs: type=docker,dest=/tmp/lanora-api.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-image
+          path: /tmp/lanora-api.tar
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
