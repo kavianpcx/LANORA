@@ -1,0 +1,72 @@
+name: LANORA staged candidate basic and server tests
+
+on:
+  push:
+    branches: ['test/lanora-alpha3-updater-fix-20261207']
+    paths:
+      - '.github/workflows/test-staged-release-checks.yml'
+      - 'apps/desktop/package.json'
+      - 'docs/releases/0.3.0-alpha.3.md'
+      - 'tests/check_repository.py'
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install, unit test and compile production frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+  server-validation:
+    name: API and VPS command checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: services/api/go.sum
+      - name: Verify Go formatting, dependencies and API tests
+        working-directory: services/api
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [[ -n "$unformatted" ]]; then
+            echo "Go files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+          GOWORK=off go mod verify
+          GOWORK=off go test -mod=readonly -race ./...
+      - name: Verify server commands, repository, and Compose
+        run: |
+          bash -n scripts/setup-server.sh scripts/server.sh tests/compose_smoke.sh
+          python3 tests/server_commands_test.py
+          python3 tests/updater_manifest_test.py
+          python3 tests/check_repository.py
+          bash tests/compose_smoke.sh
+      - name: Clean up smoke deployment
+        if: always()
+        env:
+          LANORA_PUBLIC_HOST: cleanup.invalid
+          LANORA_ADMIN_TOKEN: cleanup-only-token-not-used-for-services
+          LANORA_RELAY_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
+          LANORA_RELAY_PEER_URL: tcp://127.0.0.1:11010
+        run: docker compose down
+
