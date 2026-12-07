@@ -250,7 +250,10 @@ jobs:
               throw 'Unpatched updater had neither a verifiable language dialog nor a relaunch'
             }
             try {
-              $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 75
+              $successBanner = Wait-UiElement @('Update confirmed. LANORA is now running version 0.3.0-alpha.3.') '' 100
+              Write-Output 'PASS: relaunched app displayed the expected installed-version confirmation'
+              Invoke-UiElement (Wait-UiElement @('Later') 'ControlType.Button' 10 $true)
+              $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 20
             } catch {
               $failure = $_
               $observedHash = if (Test-Path $app.FullName) { (Get-FileHash $app.FullName -Algorithm SHA256).Hash } else { '' }
@@ -273,6 +276,14 @@ jobs:
               throw $failure
             }
             if (!$original.HasExited) { throw 'No new process after updater' }
+            $newWindow = Get-LanoraWindow
+            if (!$newWindow) { throw 'Relaunched app has no native window' }
+            $newProcess = Get-Process -Id $newWindow.Current.ProcessId
+            if ($newProcess.Id -eq $original.Id) { throw 'Original process still owns the window' }
+            if ($newProcess.Path -ne $app.FullName) { throw 'Relaunched executable was not in the original install location' }
+            $installedHash = (Get-FileHash $newProcess.Path -Algorithm SHA256).Hash
+            if ($installedHash -ne $env:LANORA_TEST_TARGET_BINARY_HASH) { throw 'Auto-relaunched executable hash differs from the signed target bundle build' }
+            Write-Output 'PASS: new process at original install location matches exact target executable SHA-256'
             if (!(Find-UiElement @('Updater QA') '' $false)) {
               Invoke-UiElement (Wait-UiElement @('Settings') 'ControlType.Button' 10 $true)
               Invoke-UiElement (Wait-UiElement @('Edit profile') 'ControlType.MenuItem' 10 $true)
