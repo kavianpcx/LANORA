@@ -1,0 +1,53 @@
+name: LANORA replay exact TypeScript 7 candidate on new main
+
+on:
+  push:
+    branches: ['test/lanora-fresh-pr-review-20261207']
+    paths: ['.github/workflows/test-typescript-7-current-base.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  exact-build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: '52015642210bd71f6a308d8f3e2727e1422c2752'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge exact tested replacement locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '52015642210bd71f6a308d8f3e2727e1422c2752'
+          git fetch origin refs/heads/fix/lanora-typescript-7-css-types
+          test "$(git rev-parse FETCH_HEAD)" = '3467c843a7c01b1a9ee0a69e873e4e31e6cab1bb'
+          git merge-base --is-ancestor 785544541eee25a7f0d53eb3ecd5856fe11540a6 FETCH_HEAD
+          git -c user.name='LANORA validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit FETCH_HEAD
+          expected="$(printf '%s\n' apps/desktop/package-lock.json apps/desktop/package.json apps/desktop/src/vite-env.d.ts)"
+          test "$(git diff --name-only '52015642210bd71f6a308d8f3e2727e1422c2752' HEAD)" = "$expected"
+          grep -Fqx '/// <reference types="vite/client" />' apps/desktop/src/vite-env.d.ts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install and exercise compiler, client tests and production bundle
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm ci
+          npm exec -- tsc --version | grep -F '7.0.2'
+          npm test
+          npm run build
+          test -s dist/index.html
+          git diff --exit-code -- package-lock.json package.json src/vite-env.d.ts
+          echo "PASS: exact TypeScript 7 replacement builds and runs client tests"
