@@ -51,3 +51,39 @@ jobs:
         run: cp .env.example .env
       - name: Validate Compose configuration
         run: docker compose config --quiet
+
+  api-image-check:
+    name: Build server API image without publishing
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build API Docker image
+        run: docker build --file deploy/docker/api.Dockerfile --tag lanora-api:ci .
+      - name: Test nonroot API with a fresh named volume
+        shell: bash
+        run: |
+          set -euo pipefail
+          volume=$(docker volume create)
+          container=
+          cleanup() {
+            if [[ -n "$container" ]]; then
+              docker logs "$container"
+              docker rm -f "$container"
+            fi
+            docker volume rm "$volume"
+          }
+          trap cleanup EXIT
+          container=$(docker run -d --mount "source=$volume,target=/data" \
+            -e LANORA_DB_PATH=/data/lanora.db -p 127.0.0.1::8080 lanora-api:ci)
+          api="http://$(docker port "$container" 8080/tcp)/api/v1"
+          curl -fsS --retry 15 --retry-delay 1 --retry-all-errors "$api/health" |
+            jq -e '.status == "ok" and .service == "lanora-api"'
+          docker top "$container" -o pid,uid | awk 'NR == 2 { ok = ($2 == 65532) } END { exit !ok }'
+          room=$(curl -fsS --json '{"name":"CI room","username":"Host"}' "$api/rooms")
+          room_id=$(jq -er '.roomId | strings | select(length > 0)' <<< "$room")
+          guest=$(jq -ce '{inviteCode: (.inviteCode | strings | select(length > 0)), username: "Guest"}' <<< "$room")
+          curl -fsS --json "$guest" "$api/rooms/join" |
+            jq -e --arg id "$room_id" '.roomId == $id and .status == "approved"'
