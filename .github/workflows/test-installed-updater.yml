@@ -12,6 +12,10 @@ jobs:
   installed-update:
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [with-picker, without-picker]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,6 +53,8 @@ jobs:
       - name: Build alpha.2 equivalent and alpha.3 fixture with ephemeral test signing
         working-directory: apps/desktop
         shell: pwsh
+        env:
+          LANORA_TEST_TARGET: ${{ matrix.target }}
         run: |
           $ErrorActionPreference = 'Stop'
           $env:VITE_LANORA_UPDATES_ENABLED = 'true'
@@ -68,7 +74,7 @@ jobs:
                 version = $version
                 bundle = @{
                   createUpdaterArtifacts = $true
-                  windows = @{ nsis = @{ displayLanguageSelector = ($version -eq '0.3.0-alpha.2') } }
+                  windows = @{ nsis = @{ displayLanguageSelector = ($version -eq '0.3.0-alpha.2' -or $env:LANORA_TEST_TARGET -eq 'with-picker') } }
                 }
                 plugins = @{ updater = @{
                   pubkey = $public
@@ -101,12 +107,16 @@ jobs:
                 "LANORA_TEST_ASSETS=$assets" | Add-Content $env:GITHUB_ENV
               }
             }
+            git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture build modified a committed lockfile' }
           } finally {
             Remove-Item $privatePath, "$privatePath.pub" -Force -ErrorAction SilentlyContinue
             Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
           }
       - name: Exercise Windows installer, explicit update consent, relaunch and profile persistence
         shell: pwsh
+        env:
+          LANORA_TEST_TARGET: ${{ matrix.target }}
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName UIAutomationClient
@@ -204,6 +214,36 @@ jobs:
             if ((Get-Content $err -Raw -ErrorAction SilentlyContinue) -match 'GET /[^ ]+\.exe') { throw 'Update asset downloaded before explicit Install click' }
             Write-Output 'PASS: opening update details did not start installer or download'
             Invoke-UiElement $installButton
+            if ($env:LANORA_TEST_TARGET -eq 'with-picker') {
+              $deadline = (Get-Date).AddSeconds(120)
+              while ((Get-Date) -lt $deadline) {
+                $exited = $original.HasExited
+                $root = [System.Windows.Automation.AutomationElement]::RootElement
+                $windows = @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))
+                $picker = $null
+                foreach ($window in $windows) {
+                  try {
+                    $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction Stop
+                    if ($owner.ProcessName -match '(?i)lanora.*(setup|installer)' -and $window.Current.Name -match '(?i)language') {
+                      $picker = $window
+                      break
+                    }
+                  } catch {}
+                }
+                if ($picker -and $exited -and ((Get-Content $err -Raw -ErrorAction SilentlyContinue) -match 'GET /[^ ]+\.exe')) {
+                  Write-Output 'PASS (regression reproduced): signed update opened the installer language chooser and waited instead of relaunching'
+                  return
+                }
+                if (Find-UiElement @('0.3.0-alpha.3') 'ControlType.Button' $false) {
+                  Write-Output 'BASELINE NOT REPRODUCED: unpatched updater relaunched on this runner'
+                  return
+                }
+                Start-Sleep -Milliseconds 250
+              }
+              $setup = @(Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -match '(?i)lanora.*(setup|installer)' | Select-Object ProcessName,MainWindowTitle)
+              $setup | Format-Table -AutoSize | Out-Host
+              throw 'Unpatched updater had neither a verifiable language dialog nor a relaunch'
+            }
             try {
               $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 150
             } catch {
@@ -223,5 +263,6 @@ jobs:
           } finally {
             if (!$updateServer.HasExited) { Stop-Process -Id $updateServer.Id -Force -ErrorAction SilentlyContinue }
             Get-Process -Name 'lanora-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -match '(?i)lanora.*(setup|installer)' | Stop-Process -Force -ErrorAction SilentlyContinue
             if (Test-Path $err) { Get-Content $err | Select-Object -Last 12 }
           }
