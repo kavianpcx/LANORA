@@ -1,0 +1,42 @@
+name: LANORA verify exact alpha.3 clean source (no publish)
+
+on:
+  push:
+    branches: ['test/lanora-alpha3-updater-fix-20261207']
+    paths: ['.github/workflows/test-exact-clean-release.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  exact-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 'fc4c8e0b9556a2b8095166faa743e52696fab2ed'
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 'fc4c8e0b9556a2b8095166faa743e52696fab2ed'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Validate release versions, source and locked native graph
+        run: |
+          set -euo pipefail
+          python3 tests/check_repository.py
+          python3 tests/updater_manifest_test.py
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path apps/desktop/src-tauri/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
+          python3 -c 'import json,sys; assert any(p["name"]=="lanora-desktop" and p["version"]=="0.3.0-alpha.3" for p in json.load(open(sys.argv[1]))["packages"])' "$RUNNER_TEMP/cargo-metadata.json"
+          cargo tree --locked --depth 0 --manifest-path apps/desktop/src-tauri/Cargo.toml -p tauri | grep -x 'tauri v2.13.0'
+      - name: Verify npm lock and compile production frontend
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test
+          npm run build
+          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
