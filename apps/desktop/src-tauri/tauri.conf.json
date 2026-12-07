@@ -57,7 +57,7 @@
         "installMode": "currentUser",
         "startMenuFolder": "LANORA",
         "languages": ["English", "Farsi"],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": false
       }
     },
     "resources": [
