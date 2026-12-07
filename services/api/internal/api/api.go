@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -67,7 +68,13 @@ func (a *API) health(w http.ResponseWriter,r *http.Request){ if err:=a.db.Ping()
 type createRequest struct { Name string `json:"name"`; Password string `json:"password"`; MaxPlayers int `json:"maxPlayers"`; Visibility string `json:"visibility"`; GameName string `json:"gameName"`; RequireApproval bool `json:"requireApproval"`; Username string `json:"username"` }
 func (a *API) createRoom(w http.ResponseWriter,r *http.Request){ var in createRequest; if !decode(w,r,&in){return}; in.Name=strings.TrimSpace(in.Name); in.Username=strings.TrimSpace(in.Username); if runeLen(in.Name)<2||runeLen(in.Name)>64||runeLen(in.Username)<2||runeLen(in.Username)>32||runeLen(in.GameName)>64||len(in.Password)>128 { writeErr(w,400,"invalid_input","نام روم باید ۲ تا ۶۴، نام بازی تا ۶۴، نام کاربر ۲ تا ۳۲ و رمز حداکثر ۱۲۸ نویسه باشد"); return }; if in.MaxPlayers==0 {in.MaxPlayers=8}; if in.MaxPlayers<2||in.MaxPlayers>32 {writeErr(w,400,"invalid_capacity","ظرفیت باید بین ۲ تا ۳۲ باشد");return}; if in.Visibility=="" {in.Visibility="public"}; if in.Visibility!="private"&&in.Visibility!="public" {writeErr(w,400,"invalid_visibility","نمایش باید private یا public باشد");return}
 	id,e:=randomHex(16); if e!=nil {serverError(w,e);return}; userID,e:=randomHex(16); if e!=nil {serverError(w,e);return}; invite,e:=inviteCode(); if e!=nil {serverError(w,e);return}; token,e:=randomHex(32); if e!=nil {serverError(w,e);return}; secret,e:=randomHex(32); if e!=nil {serverError(w,e);return}; ts:=time.Now().UTC().Format(time.RFC3339Nano)
-	passwordHash,e:=makePasswordHash(in.Password);if e!=nil{serverError(w,e);return}; _,e=a.db.Exec(`INSERT INTO rooms(id,name,host_id,host_token_hash,invite_hash,password_hash,network_secret,max_players,visibility,game_name,approval,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,id,in.Name,userID,hash(token),hash(invite),passwordHash,secret,in.MaxPlayers,in.Visibility,in.GameName,in.RequireApproval,ts); if e!=nil {serverError(w,e);return}; status:="approved"; _,e=a.db.Exec(`INSERT INTO members(room_id,user_id,username,token_hash,role,status,joined_at) VALUES(?,?,?,?,?,?,?)`,id,userID,in.Username,hash(token),"host",status,ts); if e!=nil {serverError(w,e);return}; a.publish(id,"room.created",map[string]any{"roomId":id}); writeJSON(w,201,map[string]any{"roomId":id,"inviteCode":invite,"accessToken":token,"userId":userID,"status":"created","room":a.loadRoom(id)}) }
+passwordHash,e:=makePasswordHash(in.Password);if e!=nil{serverError(w,e);return}
+	tx,e:=a.db.Begin();if e!=nil{serverError(w,e);return};defer tx.Rollback()
+	if _,e=tx.Exec(`INSERT INTO rooms(id,name,host_id,host_token_hash,invite_hash,password_hash,network_secret,max_players,visibility,game_name,approval,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,id,in.Name,userID,hash(token),hash(invite),passwordHash,secret,in.MaxPlayers,in.Visibility,in.GameName,in.RequireApproval,ts);e!=nil{serverError(w,e);return}
+	status:="approved"
+	if _,e=tx.Exec(`INSERT INTO members(room_id,user_id,username,token_hash,role,status,joined_at) VALUES(?,?,?,?,?,?,?)`,id,userID,in.Username,hash(token),"host",status,ts);e!=nil{serverError(w,e);return}
+	if e=tx.Commit();e!=nil{serverError(w,e);return}
+ a.publish(id,"room.created",map[string]any{"roomId":id}); writeJSON(w,201,map[string]any{"roomId":id,"inviteCode":invite,"accessToken":token,"userId":userID,"status":"created","room":a.loadRoom(id)}) }
 
 // Public rooms reveal only their display metadata. Membership tokens and tunnel
 // credentials are never included in discovery results.
@@ -116,7 +123,15 @@ func (a *API) eventsWS(w http.ResponseWriter,r *http.Request){ p,ok:=a.authentic
 func (a *API) publish(id,kind string,data any){ b,_:=json.Marshal(map[string]any{"type":kind,"data":data,"at":time.Now().UTC()});a.mu.Lock();defer a.mu.Unlock();for ch:=range a.events[id]{select{case ch<-b:default:}} }
 func (a *API) adminSummary(w http.ResponseWriter,r *http.Request){ if a.adminToken==""||r.Header.Get("Authorization")!="Bearer "+a.adminToken {writeErr(w,401,"unauthorized","دسترسی مدیر سرور لازم است");return}; var rooms,members int; _=a.db.QueryRow(`SELECT COUNT(*) FROM rooms`).Scan(&rooms);_=a.db.QueryRow(`SELECT COUNT(*) FROM members WHERE status='approved'`).Scan(&members);writeJSON(w,200,map[string]any{"activeRooms":rooms,"approvedMemberships":members,"service":"lanora-api"}) }
 
-func decode(w http.ResponseWriter,r *http.Request,v any)bool{r.Body=http.MaxBytesReader(w,r.Body,16<<10);d:=json.NewDecoder(r.Body);d.DisallowUnknownFields();if e:=d.Decode(v);e!=nil{writeErr(w,400,"invalid_json","بدنهٔ درخواست معتبر نیست");return false};return true}
+func decode(w http.ResponseWriter,r *http.Request,v any)bool{
+	r.Body=http.MaxBytesReader(w,r.Body,16<<10)
+	d:=json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if e:=d.Decode(v);e!=nil{writeErr(w,400,"invalid_json","بدنهٔ درخواست معتبر نیست");return false}
+	var trailing any
+	if e:=d.Decode(&trailing);e!=io.EOF{writeErr(w,400,"invalid_json","بدنهٔ درخواست معتبر نیست");return false}
+	return true
+}
 func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_=json.NewEncoder(w).Encode(v)}
 func runeLen(s string)int{return utf8.RuneCountInString(s)}
 func writeErr(w http.ResponseWriter,status int,code,msg string){writeJSON(w,status,errBody{Error:errorInfo{Code:code,Message:msg}})}
