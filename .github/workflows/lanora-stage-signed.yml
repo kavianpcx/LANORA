@@ -1,0 +1,330 @@
+name: LANORA signed alpha.3 candidate (no publication)
+
+on:
+  push:
+    branches: ['stage/lanora-v0.3.0-alpha.3-signed']
+    paths: ['.github/workflows/lanora-stage-signed.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lanora-signed-candidate
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc4c8e0b9556a2b8095166faa743e52696fab2ed
+          persist-credentials: false
+      - name: Confirm exact reviewed alpha.3 checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "fc4c8e0b9556a2b8095166faa743e52696fab2ed"
+          node -e 'if (require("./apps/desktop/package.json").version !== "0.3.0-alpha.3") process.exit(1)'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Prepare pinned EasyTier v2.6.4
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip'
+          Invoke-WebRequest $uri -OutFile easytier.zip
+          $actual = (Get-FileHash easytier.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84') { throw "EasyTier archive hash mismatch: $actual" }
+          Expand-Archive easytier.zip -DestinationPath easytier-extracted
+          $dest = 'apps/desktop/src-tauri/resources/easytier'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Get-ChildItem easytier-extracted -File -Recurse | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
+          if (!(Test-Path "$dest/easytier-core.exe") -or !(Test-Path "$dest/easytier-cli.exe")) { throw 'EasyTier executables are missing' }
+          $licenseDir = 'apps/desktop/src-tauri/resources/licenses'
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/EasyTier/EasyTier/v2.6.4/LICENSE' -OutFile "$licenseDir/EasyTier-LGPL-3.0.txt"
+          Copy-Item THIRD_PARTY_LICENSES.md "$licenseDir/THIRD_PARTY_LICENSES.md"
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Bundle font license notices
+        shell: pwsh
+        run: |
+          Copy-Item apps/desktop/node_modules/@fontsource/inter/LICENSE apps/desktop/src-tauri/resources/licenses/Inter-OFL.txt
+          Copy-Item apps/desktop/node_modules/@fontsource/vazirmatn/LICENSE apps/desktop/src-tauri/resources/licenses/Vazirmatn-OFL.txt
+      - name: Frontend regression tests
+        working-directory: apps/desktop
+        run: npm test
+      - name: Native regression tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      - name: Build Windows installer
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -eq 'refs/heads/stage/lanora-v0.3.0-alpha.3-signed') {
+            if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'Configure the TAURI_SIGNING_PRIVATE_KEY GitHub Actions secret before publishing an updater-enabled release.' }
+            if ([string]::IsNullOrWhiteSpace($env:TAURI_UPDATER_PUBLIC_KEY)) { throw 'Configure the TAURI_UPDATER_PUBLIC_KEY repository variable before publishing an updater-enabled release.' }
+            $config = @{
+              bundle = @{ createUpdaterArtifacts = $true }
+              plugins = @{
+                updater = @{
+                  pubkey = $env:TAURI_UPDATER_PUBLIC_KEY
+                  endpoints = @('https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json')
+                  requireSignedVersion = $true
+                  windows = @{ installMode = 'passive' }
+                }
+              }
+            } | ConvertTo-Json -Depth 8 -Compress
+            $configPath = Join-Path $env:RUNNER_TEMP 'lanora-updater-config.json'
+            [System.IO.File]::WriteAllText($configPath, $config, [System.Text.UTF8Encoding]::new($false))
+            $env:VITE_LANORA_UPDATES_ENABLED = 'true'
+            npm run tauri build -- --bundles nsis --config $configPath
+            $signed = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe.sig -File
+            if (!$signed) { throw 'Tauri did not produce an updater signature file.' }
+          } else {
+            $env:VITE_LANORA_UPDATES_ENABLED = 'false'
+            npm run tauri build -- --bundles nsis
+          }
+      - name: Install and launch Windows package
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1).FullName
+          $destination = "$env:RUNNER_TEMP\LANORA"
+          $install = Start-Process $installer -ArgumentList '/S', "/D=$destination" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Installer failed' }
+          $app = Get-ChildItem $destination -Filter 'lanora-desktop.exe' -Recurse | Select-Object -First 1
+          if (!$app) { throw 'Installed application executable is missing' }
+          $core = Get-ChildItem $destination -Filter 'easytier-core.exe' -Recurse | Select-Object -First 1
+          if (!$core) { throw 'Installed EasyTier is missing' }
+          & $core.FullName --version
+          $process = Start-Process $app.FullName -PassThru
+          Start-Sleep -Seconds 5
+          if ($process.HasExited) { throw 'Installed app exited during startup' }
+          if (!$process.CloseMainWindow()) { Stop-Process -Id $process.Id; throw 'No native window available for close test' }
+          if (!$process.WaitForExit(15000)) { Stop-Process -Id $process.Id; throw 'Normal window close did not exit the app' }
+      - name: Ensure frozen app dependencies were not rewritten
+        shell: bash
+        run: git diff --exit-code -- apps/desktop/package-lock.json apps/desktop/src-tauri/Cargo.lock
+      - name: Generate installer SHA-256
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe -File | Select-Object -First 1
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii "$($installer.FullName).sha256"
+          Get-ChildItem apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig -File | ForEach-Object {
+            $signatureHash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$signatureHash  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
+          }
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-windows-x64-prerelease
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sha256
+          if-no-files-found: error
+      - name: Upload signed updater signature
+        if: github.ref == 'refs/heads/stage/lanora-v0.3.0-alpha.3-signed'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-windows-x64-updater-signature
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe.sig.sha256
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc4c8e0b9556a2b8095166faa743e52696fab2ed
+          persist-credentials: false
+      - name: Confirm exact reviewed alpha.3 checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "fc4c8e0b9556a2b8095166faa743e52696fab2ed"
+          node -e 'if (require("./apps/desktop/package.json").version !== "0.3.0-alpha.3") process.exit(1)'
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libcap2-bin xvfb xdotool imagemagick openbox x11-utils
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Prepare pinned EasyTier v2.6.4 Linux x64
+        run: |
+          curl --fail --location --retry 3 --output easytier.zip https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-linux-x86_64-v2.6.4.zip
+          echo '61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  easytier.zip' | sha256sum --check
+          mkdir -p easytier-extracted apps/desktop/src-tauri/resources/easytier apps/desktop/src-tauri/resources/licenses
+          unzip -q easytier.zip -d easytier-extracted
+          find easytier-extracted -type f -exec cp -t apps/desktop/src-tauri/resources/easytier {} +
+          test -f apps/desktop/src-tauri/resources/easytier/easytier-core
+          test -f apps/desktop/src-tauri/resources/easytier/easytier-cli
+          chmod +x apps/desktop/src-tauri/resources/easytier/easytier-core apps/desktop/src-tauri/resources/easytier/easytier-cli
+          curl --fail --location --output apps/desktop/src-tauri/resources/licenses/EasyTier-LGPL-3.0.txt https://raw.githubusercontent.com/EasyTier/EasyTier/v2.6.4/LICENSE
+          cp THIRD_PARTY_LICENSES.md apps/desktop/src-tauri/resources/licenses/
+      - name: Install desktop dependencies and notices
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          cp node_modules/@fontsource/inter/LICENSE src-tauri/resources/licenses/Inter-OFL.txt
+          cp node_modules/@fontsource/vazirmatn/LICENSE src-tauri/resources/licenses/Vazirmatn-OFL.txt
+      - name: Frontend regression tests
+        working-directory: apps/desktop
+        run: npm test
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+      - name: Real local namespace network test
+        run: |
+          cd services/api
+          go build -o ../../lanora-api-test ./cmd/lanora-api
+          cd ../..
+          sudo python3 tests/network_smoke.py apps/desktop/src-tauri/resources/easytier/easytier-core apps/desktop/src-tauri/resources/easytier/easytier-cli ./lanora-api-test
+      - name: Check native formatting
+        working-directory: apps/desktop/src-tauri
+        run: cargo fmt --check
+      - name: Native regression tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked
+      - name: Build Linux Debian package
+        working-directory: apps/desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/stage/lanora-v0.3.0-alpha.3-signed" ]]; then
+            test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo 'Configure the TAURI_SIGNING_PRIVATE_KEY GitHub Actions secret before publishing updater-enabled packages.'; exit 1; }
+            test -n "$TAURI_UPDATER_PUBLIC_KEY" || { echo 'Configure the TAURI_UPDATER_PUBLIC_KEY repository variable before publishing updater-enabled packages.'; exit 1; }
+            python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          config = {
+              "bundle": {"createUpdaterArtifacts": True},
+              "plugins": {
+                  "updater": {
+                      "pubkey": os.environ["TAURI_UPDATER_PUBLIC_KEY"],
+                      "endpoints": ["https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json"],
+                      "requireSignedVersion": True,
+                      "windows": {"installMode": "passive"},
+                  }
+              },
+          }
+          Path(os.environ["RUNNER_TEMP"], "lanora-updater-config.json").write_text(
+              json.dumps(config), encoding="utf-8"
+          )
+          PY
+            export VITE_LANORA_UPDATES_ENABLED=true
+            npm run tauri build -- --bundles deb --config "$RUNNER_TEMP/lanora-updater-config.json"
+            linux_signature="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb.sig' -print -quit)"
+            test -n "$linux_signature"
+          else
+            export VITE_LANORA_UPDATES_ENABLED=false
+            npm run tauri build -- --bundles deb
+          fi
+      - name: Validate package contents
+        run: |
+          deb=$(find apps/desktop/src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
+          test -n "$deb"
+          bash tests/validate_deb_postinst.sh "$deb"
+      - name: Test Debian postinst validator
+        run: bash tests/deb_validation_test.sh
+      - name: Install and launch Linux package
+        run: |
+          deb=$(find apps/desktop/src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
+          sudo apt-get install -y "$PWD/$deb"
+          package=$(dpkg-deb -f "$deb" Package)
+          core=$(dpkg -L "$package" | grep '/easytier-core$')
+          getcap "$core" | grep -q cap_net_admin
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24' bash tests/linux_desktop_smoke.sh
+      - name: Upload native screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-linux-native-screenshot
+          path: native-*.png
+          if-no-files-found: error
+      - name: Ensure frozen app dependencies were not rewritten
+        shell: bash
+        run: git diff --exit-code -- apps/desktop/package-lock.json apps/desktop/src-tauri/Cargo.lock
+      - name: Generate package SHA-256
+        run: |
+          deb=$(find apps/desktop/src-tauri/target/release/bundle/deb -name '*.deb' -type f -print -quit)
+          test -n "$deb"
+          deb_dir=$(dirname "$deb")
+          deb_name=$(basename "$deb")
+          (cd "$deb_dir" && sha256sum "$deb_name" > "$deb_name.sha256" && sha256sum --check "$deb_name.sha256")
+          if [[ "$GITHUB_REF" == "refs/heads/stage/lanora-v0.3.0-alpha.3-signed" ]]; then
+            test -s "$deb.sig"
+            (cd "$deb_dir" && sha256sum "$deb_name.sig" > "$deb_name.sig.sha256" && sha256sum --check "$deb_name.sig.sha256")
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-linux-x64-prerelease
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb.sha256
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb.sig
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb.sig.sha256
+          if-no-files-found: error
+
+  server-validation:
+    name: API and VPS command checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fc4c8e0b9556a2b8095166faa743e52696fab2ed
+          persist-credentials: false
+      - name: Confirm exact reviewed alpha.3 checkout
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "fc4c8e0b9556a2b8095166faa743e52696fab2ed"
+          node -e 'if (require("./apps/desktop/package.json").version !== "0.3.0-alpha.3") process.exit(1)'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: services/api/go.sum
+      - name: Verify Go formatting, dependencies and API tests
+        working-directory: services/api
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [[ -n "$unformatted" ]]; then
+            echo "Go files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+          GOWORK=off go mod verify
+          GOWORK=off go test -mod=readonly -race ./...
+      - name: Verify server commands, repository, and Compose
+        run: |
+          bash -n scripts/setup-server.sh scripts/server.sh tests/compose_smoke.sh
+          python3 tests/server_commands_test.py
+          python3 tests/updater_manifest_test.py
+          python3 tests/check_repository.py
+          bash tests/compose_smoke.sh
+      - name: Clean up smoke deployment
+        if: always()
+        env:
+          LANORA_PUBLIC_HOST: cleanup.invalid
+          LANORA_ADMIN_TOKEN: cleanup-only-token-not-used-for-services
+          LANORA_RELAY_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
+          LANORA_RELAY_PEER_URL: tcp://127.0.0.1:11010
+        run: docker compose down
