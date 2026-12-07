@@ -1,0 +1,306 @@
+name: LANORA verify production-signed Windows upgrade (no publishing)
+
+on:
+  push:
+    branches: ['test/lanora-alpha3-updater-fix-20261207']
+    paths: ['.github/workflows/test-production-windows-updater.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-production-upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: e0b60e6b349860c5e122e98b10e53e1f6c7d90be
+          persist-credentials: false
+      - name: Check exact baseline source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne 'e0b60e6b349860c5e122e98b10e53e1f6c7d90be') { throw 'Wrong baseline source' }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Prepare pinned EasyTier v2.6.4
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip'
+          Invoke-WebRequest $uri -OutFile easytier.zip
+          $actual = (Get-FileHash easytier.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84') { throw 'EasyTier archive hash mismatch' }
+          Expand-Archive easytier.zip -DestinationPath easytier-extracted
+          $dest = 'apps/desktop/src-tauri/resources/easytier'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Get-ChildItem easytier-extracted -File -Recurse | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
+          if (!(Test-Path "$dest/easytier-core.exe") -or !(Test-Path "$dest/easytier-cli.exe")) { throw 'EasyTier executables are missing' }
+          $licenseDir = 'apps/desktop/src-tauri/resources/licenses'
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/EasyTier/EasyTier/v2.6.4/LICENSE' -OutFile "$licenseDir/EasyTier-LGPL-3.0.txt"
+          Copy-Item THIRD_PARTY_LICENSES.md "$licenseDir/THIRD_PARTY_LICENSES.md"
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Bundle font license notices
+        shell: pwsh
+        run: |
+          Copy-Item apps/desktop/node_modules/@fontsource/inter/LICENSE apps/desktop/src-tauri/resources/licenses/Inter-OFL.txt
+          Copy-Item apps/desktop/node_modules/@fontsource/vazirmatn/LICENSE apps/desktop/src-tauri/resources/licenses/Vazirmatn-OFL.txt
+      - name: Verify publisher run metadata and exact archive bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(
+            @{ id = '16111384642'; name = 'lanora-windows-x64-prerelease'; expected = 'c6b9ac0d5d8cef29f03450505edbbdde66a2915ee8f6c3bd20bb512fa841ad11'; destination = 'production-artifact' }
+            @{ id = '16111394777'; name = 'lanora-windows-x64-updater-signature'; expected = 'ac8063e82f1418484025573c07e013190acea48d01f4992b76ef53a2bf3f79c4'; destination = 'production-signature' }
+          )
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          foreach ($archive in $archives) {
+            $uri = "https://api.github.com/repos/kavianpcx/LANORA/actions/artifacts/$($archive.id)"
+            $meta = Invoke-RestMethod -Uri $uri -Headers $headers
+            if ($meta.expired -or [string]$meta.id -ne $archive.id -or $meta.name -ne $archive.name -or $meta.digest -ne "sha256:$($archive.expected)" -or [string]$meta.workflow_run.id -ne '47938902526' -or $meta.workflow_run.head_sha -ne '3e6f703950d445e6532d82adc86dceef2e8753ca') {
+              throw 'GitHub archive identity does not match the expected publisher run'
+            }
+            $zip = Join-Path $env:RUNNER_TEMP "$($archive.id).zip"
+            Invoke-WebRequest -Uri "$uri/zip" -Headers $headers -OutFile $zip
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $archive.expected) { throw 'Downloaded archive SHA-256 mismatch' }
+            Expand-Archive -Path $zip -DestinationPath $archive.destination
+            Write-Output ("VERIFIED_PUBLISHER_ARCHIVE: id={0}; sha256={1}" -f $archive.id, $archive.expected)
+          }
+      - name: Prepare exact signed production target and loopback-only manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @(Get-ChildItem production-artifact -Recurse -File | Where-Object Name -like '*0.3.0-alpha.3*setup.exe')
+          if ($targets.Count -ne 1) { throw 'Expected exactly one production Windows installer' }
+          $target = $targets[0]
+          $signatures = @(Get-ChildItem production-signature -Recurse -File | Where-Object Name -eq "$($target.Name).sig")
+          if ($signatures.Count -ne 1) { throw 'Production updater signature missing or ambiguous' }
+          $targetSidecar = $signatures[0].FullName
+          foreach ($file in @($target.FullName, $targetSidecar)) {
+            $checksumFile = "$file.sha256"
+            if (!(Test-Path -LiteralPath $checksumFile)) { throw 'Per-file publisher SHA-256 sidecar missing' }
+            $line = (Get-Content -LiteralPath $checksumFile -Raw).Trim()
+            if ($line -notmatch '(?i)^([0-9a-f]{64})\s+\*?([^\r\n]+)$') { throw 'Invalid publisher checksum sidecar' }
+            $expected = $Matches[1]
+            $declaredName = $Matches[2].Trim()
+            if ($declaredName -ne [IO.Path]::GetFileName($file)) { throw 'Publisher sidecar identifies a different file' }
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Production file SHA-256 mismatch' }
+            Write-Output ("VERIFIED_PRODUCTION_FILE: name={0}; sha256={1}" -f $declaredName, $expected)
+          }
+          $extract = Join-Path $env:RUNNER_TEMP 'production-signed-target-payload'
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          $sevenZip = (Get-Command '7z.exe' -ErrorAction SilentlyContinue).Source
+          if (!$sevenZip) { $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+          if (!(Test-Path $sevenZip)) { throw 'Preinstalled 7-Zip is unavailable' }
+          & $sevenZip x -y "-o$extract" $target.FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract production signed NSIS payload' }
+          $payload = @(Get-ChildItem $extract -Recurse -Filter 'lanora-desktop.exe' -File)
+          if ($payload.Count -ne 1) { throw 'Expected exactly one packaged LANORA executable' }
+          $hash = (Get-FileHash $payload[0].FullName -Algorithm SHA256).Hash
+          "LANORA_TEST_TARGET_BINARY_HASH=$hash" | Add-Content $env:GITHUB_ENV
+          $assets = Join-Path $env:RUNNER_TEMP 'lanora-production-test-assets'
+          New-Item -ItemType Directory -Force $assets | Out-Null
+          Copy-Item $target.FullName (Join-Path $assets $target.Name)
+          $signature = [IO.File]::ReadAllText($targetSidecar).Trim()
+          if ([string]::IsNullOrWhiteSpace($signature)) { throw 'Empty production updater signature' }
+          $manifest = @{
+            version = '0.3.0-alpha.3'
+            notes = 'Isolated verification of exact production artifact; not a live manifest'
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = @{ 'windows-x86_64' = @{ url = "http://127.0.0.1:8765/$($target.Name)"; signature = $signature } }
+          } | ConvertTo-Json -Depth 8
+          [IO.File]::WriteAllText((Join-Path $assets 'latest.json'), $manifest, [Text.UTF8Encoding]::new($false))
+          "LANORA_TEST_ASSETS=$assets" | Add-Content $env:GITHUB_ENV
+          Write-Output ("VERIFIED_TARGET: bundle_sha256={0}; executable_sha256={1}" -f (Get-FileHash $target.FullName -Algorithm SHA256).Hash, $hash)
+      - name: Build alpha.2-equivalent verifier trusting existing production key
+        working-directory: apps/desktop
+        env:
+          VITE_LANORA_UPDATES_ENABLED: 'true'
+          UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:UPDATER_PUBLIC_KEY)) { throw 'Public updater verification key variable missing' }
+          $config = @{
+            version = '0.3.0-alpha.2'
+            bundle = @{
+              createUpdaterArtifacts = $false
+              windows = @{ nsis = @{ displayLanguageSelector = $true } }
+            }
+            plugins = @{ updater = @{
+              pubkey = $env:UPDATER_PUBLIC_KEY
+              endpoints = @('http://127.0.0.1:8765/latest.json')
+              requireSignedVersion = $true
+              dangerousInsecureTransportProtocol = $true
+              windows = @{ installMode = 'passive' }
+            } }
+          } | ConvertTo-Json -Depth 8 -Compress
+          $configPath = Join-Path $env:RUNNER_TEMP 'lanora-updater-production-verifier.json'
+          [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
+          npm run tauri build -- --bundles nsis --config $configPath
+          if ($LASTEXITCODE -ne 0) { throw 'Alpha.2-equivalent verifier build failed' }
+          $installer = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -File | Where-Object Name -like '*0.3.0-alpha.2*')
+          if ($installer.Count -ne 1) { throw 'Alpha.2-equivalent verifier installer missing' }
+          "LANORA_TEST_BASE=$($installer[0].FullName)" | Add-Content $env:GITHUB_ENV
+          git diff --exit-code -- src-tauri/Cargo.lock package-lock.json
+          if ($LASTEXITCODE -ne 0) { throw 'Verifier build modified committed lockfiles' }
+      - name: Exercise Windows installer, explicit update consent, relaunch and profile persistence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Windows.Forms
+          function Get-LanoraWindow {
+            foreach ($process in @(Get-Process -Name 'lanora-desktop' -ErrorAction SilentlyContinue)) {
+              if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+                try { return [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle) } catch {}
+              }
+            }
+            return $null
+          }
+          function Get-UiElements {
+            $window = Get-LanoraWindow
+            if ($null -eq $window) { return @() }
+            try { return $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) } catch { return @() }
+          }
+          function Find-UiElement([string[]]$names, [string]$controlType, [bool]$exact = $false) {
+            foreach ($element in @(Get-UiElements)) {
+              try {
+                if ($controlType -and $element.Current.ControlType.ProgrammaticName -ne $controlType) { continue }
+                $accessibleName = $element.Current.Name
+                foreach ($candidate in $names) {
+                  if (($exact -and $accessibleName -eq $candidate) -or (!$exact -and $accessibleName.IndexOf($candidate, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                    return $element
+                  }
+                }
+              } catch {}
+            }
+            return $null
+          }
+          function Wait-UiElement([string[]]$names, [string]$controlType, [int]$timeoutSeconds = 20, [bool]$exact = $false) {
+            $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
+            while ([DateTime]::UtcNow -lt $deadline) {
+              $element = Find-UiElement $names $controlType $exact
+              if ($null -ne $element) { return $element }
+              Start-Sleep -Milliseconds 200
+            }
+            throw ('Expected accessible UI control was not available: ' + ($names -join ', '))
+          }
+          function Invoke-UiElement($element) {
+            $pattern = $null
+            try { $pattern = $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) } catch {}
+            if ($null -ne $pattern) {
+              try {
+                $pattern.Invoke()
+                return
+              } catch {}
+            }
+            $element.SetFocus()
+            Start-Sleep -Milliseconds 100
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Milliseconds 250
+          }
+          function Set-UiValue($element, [string]$value) {
+            $element.SetFocus()
+            try {
+              $pattern = $element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+              $pattern.SetValue($value)
+            } catch {}
+            Start-Sleep -Milliseconds 150
+            [System.Windows.Forms.SendKeys]::SendWait('^a')
+            [System.Windows.Forms.SendKeys]::SendWait($value)
+          }
+          $destination = Join-Path $env:RUNNER_TEMP 'LANORA-Updater-QA'
+          $install = Start-Process $env:LANORA_TEST_BASE -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Alpha.2 fixture installation failed' }
+          $app = Get-ChildItem $destination -Filter 'lanora-desktop.exe' -Recurse | Select-Object -First 1
+          if (!$app) { throw 'LANORA desktop executable not installed' }
+          $python = (Get-Command python).Source
+          $out = Join-Path $env:RUNNER_TEMP 'local-update.stdout'
+          $err = Join-Path $env:RUNNER_TEMP 'local-update.stderr'
+          $updateServer = Start-Process $python -ArgumentList @('-m','http.server','8765','--bind','127.0.0.1') -WorkingDirectory $env:LANORA_TEST_ASSETS -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $manifest = Invoke-RestMethod http://127.0.0.1:8765/latest.json -TimeoutSec 2
+                if ($manifest.version -eq '0.3.0-alpha.3') { break }
+              } catch {}
+              Start-Sleep -Milliseconds 300
+            }
+            if ($manifest.version -ne '0.3.0-alpha.3') { throw 'Local test update manifest unreachable' }
+            $beforeBinaryHash = (Get-FileHash $app.FullName -Algorithm SHA256).Hash
+            $original = Start-Process $app.FullName -PassThru
+            Write-Output ("ORIGINAL_PROCESS: id={0}; session={1}; explorer_processes={2}" -f $original.Id, $original.SessionId, @(Get-Process explorer -ErrorAction SilentlyContinue).Count)
+            $profile = Wait-UiElement @('Display name','Enter a display name') 'ControlType.Edit' 60
+            Set-UiValue $profile 'Updater QA'
+            Invoke-UiElement (Wait-UiElement @('Continue') 'ControlType.Button' 15 $true)
+            Invoke-UiElement (Wait-UiElement @('Connect later') 'ControlType.Button' 20 $true)
+            $baselineVersion = Wait-UiElement @('0.3.0-alpha.2') 'ControlType.Button' 30
+            Write-Output 'PASS: alpha.2-equivalent Windows verifier installed and launched'
+            Invoke-UiElement $baselineVersion
+            Invoke-UiElement (Wait-UiElement @('Check for updates') 'ControlType.MenuItem' 15 $true)
+            $installButton = Wait-UiElement @('Install update') 'ControlType.Button' 30 $true
+            if ($original.HasExited) { throw 'Original exited before explicit Install click' }
+            if ((Get-Content $err -Raw -ErrorAction SilentlyContinue) -match 'GET /[^ ]+\.exe') { throw 'Update asset downloaded before explicit Install click' }
+            Write-Output 'PASS: opening update details did not start installer or download'
+            Invoke-UiElement $installButton
+            try {
+              $successBanner = Wait-UiElement @('Update confirmed. LANORA is now running version 0.3.0-alpha.3.') '' 100
+              Write-Output 'PASS: relaunched app displayed the expected installed-version confirmation'
+              Invoke-UiElement (Wait-UiElement @('Later') 'ControlType.Button' 10 $true)
+              $nextVersion = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 20
+            } catch {
+              $failure = $_
+              $observedHash = if (Test-Path $app.FullName) { (Get-FileHash $app.FullName -Algorithm SHA256).Hash } else { '' }
+              $windows = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition))
+              $lanoraProcesses = @(Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -match '(?i)lanora')
+              Write-Output ("UPDATE_DIAGNOSTIC: original_exited={0}; target_installed={1}; original_still_installed={2}; explorer_processes={3}; lanora_processes={4}" -f $original.HasExited, ($observedHash -eq $env:LANORA_TEST_TARGET_BINARY_HASH), ($observedHash -eq $beforeBinaryHash), @(Get-Process explorer -ErrorAction SilentlyContinue).Count, (($lanoraProcesses | ForEach-Object { "$($_.ProcessName):$($_.Id):$($_.SessionId)" }) -join ','))
+              foreach ($window in $windows) {
+                try {
+                  $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction Stop
+                  if ($owner.ProcessName -match '(?i)lanora') { Write-Output ("UPDATE_WINDOW: {0}; title={1}; class={2}" -f $owner.ProcessName, $window.Current.Name, $window.Current.ClassName) }
+                } catch {}
+              }
+              if ($observedHash -eq $env:LANORA_TEST_TARGET_BINARY_HASH -and !(Get-LanoraWindow)) {
+                $manual = Start-Process $app.FullName -PassThru
+                try {
+                  $null = Wait-UiElement @('0.3.0-alpha.3') 'ControlType.Button' 25
+                  Write-Output 'DIAGNOSTIC: exact target binary installed and opens manually; automatic relaunch did not occur'
+                } catch { Write-Output 'DIAGNOSTIC: target binary installed but no alpha.3 window after manual launch' }
+              }
+              throw $failure
+            }
+            if (!$original.HasExited) { throw 'No new process after updater' }
+            $newWindow = Get-LanoraWindow
+            if (!$newWindow) { throw 'Relaunched app has no native window' }
+            $newProcess = Get-Process -Id $newWindow.Current.ProcessId
+            if ($newProcess.Id -eq $original.Id) { throw 'Original process still owns the window' }
+            if ($newProcess.Path -ne $app.FullName) { throw 'Relaunched executable was not in the original install location' }
+            Write-Output ("RELAUNCHED: old_pid={0}; new_pid={1}; session={2}; path={3}" -f $original.Id, $newProcess.Id, $newProcess.SessionId, $newProcess.Path)
+            $installedHash = (Get-FileHash $newProcess.Path -Algorithm SHA256).Hash
+            if ($installedHash -ne $env:LANORA_TEST_TARGET_BINARY_HASH) { throw 'Auto-relaunched executable hash differs from the signed target bundle build' }
+            Write-Output 'PASS: new process at original install location matches exact target executable SHA-256'
+            if (!(Find-UiElement @('Updater QA') '' $false)) {
+              Invoke-UiElement (Wait-UiElement @('Settings') 'ControlType.Button' 10 $true)
+              Invoke-UiElement (Wait-UiElement @('Edit profile') 'ControlType.MenuItem' 10 $true)
+              $savedName = Wait-UiElement @('Display name','Enter a display name') 'ControlType.Edit' 15
+              $savedValue = $savedName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+              if ($savedValue -ne 'Updater QA') { throw 'Saved profile was not observed on installed alpha.3' }
+            }
+            Write-Output 'PASS: Tauri verified and installed production-signed alpha.3, relaunched, and retained profile'
+          } finally {
+            if (!$updateServer.HasExited) { Stop-Process -Id $updateServer.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process -Name 'lanora-desktop' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-Process -ErrorAction SilentlyContinue | Where-Object ProcessName -match '(?i)lanora.*(setup|installer)' | Stop-Process -Force -ErrorAction SilentlyContinue
+            if (Test-Path $err) { Get-Content $err | Select-Object -Last 12 }
+          }
