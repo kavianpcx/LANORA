@@ -8,6 +8,7 @@
 LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-supported games over the internet. One person runs the server on a Linux VPS. Players install the desktop app, enter the server address, and provide a password only when the server owner requires one. There is no account and no website.
 
 > **Status: experimental alpha.** The latest published version is `v0.3.0-alpha.2`, with signed Windows and Debian packages and a Tauri updater manifest. CI passed frontend and native tests, isolated Linux networking tests, API/VPS command checks, Windows installer build/install/launch, Linux package build/install/launch, checksum checks, and updater signature verification. The `v0.2.0-alpha.8` app has no updater, so this first updater-enabled version must be installed manually. Installed-version update/restart behavior, Windows-to-Windows public-network play, Windows game traffic, direct P2P, and game-specific LAN discovery remain unverified.
+> The source candidate is `v0.3.0-alpha.3`; download links below stay on the published release until promotion.
 >
 > **Security limit:** Changing the player-password policy revokes API sessions and rotates the current network identity, but cannot force a modified client already connected to the old EasyTier overlay to disconnect. Ask all players to fully disconnect and rejoin after a policy change.
 
