@@ -1,0 +1,81 @@
+name: Published LANORA Debian package clean install QA
+on:
+  push:
+    branches: ['test/lanora-linux-upgrade-20261207']
+    paths: ['.github/workflows/test-linux-released-deb.yml']
+permissions:
+  contents: read
+jobs:
+  clean-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ['ubuntu:24.04', 'debian:13']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Download the published alpha.2 and verify its SHA-256
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fixture"
+          cd "$RUNNER_TEMP/fixture"
+          name=LANORA_0.3.0-alpha.2_amd64.deb
+          url=https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.2
+          curl -fsSL --retry 3 "$url/$name" -o "$name"
+          curl -fsSL --retry 3 "$url/$name.sha256" -o "$name.sha256"
+          sha256sum --check "$name.sha256"
+      - name: Install published package in clean distribution and launch as non-root
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          docker run --rm --cap-add=NET_ADMIN -i -v "$RUNNER_TEMP/fixture:/qa:ro" "$DISTRO" bash -es <<'SH'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y --no-install-recommends dbus-x11 xvfb xauth xdotool openbox x11-utils libgl1 mesa-utils procps libcap2-bin ca-certificates
+          apt-get install -y /qa/LANORA_0.3.0-alpha.2_amd64.deb
+          pkg=$(dpkg-deb -f /qa/LANORA_0.3.0-alpha.2_amd64.deb Package)
+          dpkg-query -W "$pkg"
+          ldd /usr/bin/lanora-desktop | tee /tmp/linked.txt
+          ! grep -Eq 'not found' /tmp/linked.txt
+          core=$(dpkg -L "$pkg" | grep '/easytier-core$')
+          getcap "$core" | grep 'cap_net_admin'
+          useradd --create-home qa
+          cat >/tmp/ui.sh <<'UI'
+          set -euo pipefail
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
+          openbox --sm-disable >/tmp/openbox.log 2>&1 &
+          wm=$!
+          trap 'kill "$wm" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id' && break
+            sleep 0.3
+          done
+          /usr/bin/lanora-desktop >/tmp/lanora.log 2>&1 &
+          app=$!
+          visible=
+          for _ in $(seq 1 30); do
+            kill -0 "$app" || { cat /tmp/lanora.log; exit 1; }
+            visible=$(xdotool search --onlyvisible --pid "$app" --name '^LANORA$' 2>/dev/null | tail -n 1 || true)
+            [[ -z "$visible" ]] || break
+            sleep 1
+          done
+          [[ -n "$visible" ]] || { cat /tmp/lanora.log; exit 1; }
+          xdotool windowactivate --sync "$visible"
+          sleep 3
+          xwininfo -id "$visible"
+          xdotool key alt+F4
+          for _ in $(seq 1 35); do
+            if ! kill -0 "$app" 2>/dev/null; then
+              wait "$app"
+              echo 'PASS: signed published Debian package installed, opened and closed normally as non-root'
+              exit
+            fi
+            sleep 0.3
+          done
+          echo 'Native window did not close normally'
+          exit 1
+          UI
+          runuser -u qa -- dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24' bash /tmp/ui.sh
+          SH
