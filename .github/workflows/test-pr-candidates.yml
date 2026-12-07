@@ -1,0 +1,101 @@
+name: LANORA dependency candidate checks (no publishing)
+
+on:
+  push:
+    branches: ['test/lanora-pr-candidates-20261207']
+    paths: ['.github/workflows/test-pr-candidates.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop candidate #${{ matrix.number }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - number: 10
+            candidate: 'd4c5dbbd1846f0ae53becee01f9190969fad5d94'
+          - number: 12
+            candidate: '785544541eee25a7f0d53eb3ecd5856fe11540a6'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: '8fdf7c789c9af36a1b141062c10b1a090bcace71'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate exact PR head and test merge locally
+        env:
+          NUMBER: ${{ matrix.number }}
+          EXPECTED_HEAD: ${{ matrix.candidate }}
+          EXPECTED_BASE: '8fdf7c789c9af36a1b141062c10b1a090bcace71'
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_BASE"
+          git fetch origin "refs/pull/$NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_HEAD"
+          git -c user.name='LANORA validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit "$EXPECTED_HEAD"
+          expected="$(printf '%s\n' apps/desktop/package-lock.json apps/desktop/package.json)"
+          test "$(git diff --name-only "$EXPECTED_BASE" HEAD)" = "$expected"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install, unit test and compile production frontend
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm test
+          npm run build
+          test -s dist/index.html
+
+  artifacts:
+    name: Artifact pair upload-${{ matrix.upload }} download-${{ matrix.download }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - upload: 7
+            download: 4
+          - upload: 4
+            download: 8
+          - upload: 7
+            download: 8
+    steps:
+      - name: Prepare archive fixtures and checksums
+        run: |
+          mkdir -p fixture
+          for name in LANORA-x64-setup.exe LANORA-amd64.deb lanora-api.tar; do
+            printf 'LANORA non-executable archive fixture: %s\n' "$name" >"fixture/$name"
+          done
+          (cd fixture && sha256sum * > ../fixture.sha256)
+      - uses: actions/upload-artifact@v4
+        if: matrix.upload == 4
+        with:
+          name: candidate-u${{ matrix.upload }}-d${{ matrix.download }}
+          path: fixture/*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: matrix.upload == 7
+        with:
+          name: candidate-u${{ matrix.upload }}-d${{ matrix.download }}
+          path: fixture/*
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/download-artifact@v4
+        if: matrix.download == 4
+        with:
+          name: candidate-u${{ matrix.upload }}-d${{ matrix.download }}
+          path: received
+      - uses: actions/download-artifact@v8
+        if: matrix.download == 8
+        with:
+          name: candidate-u${{ matrix.upload }}-d${{ matrix.download }}
+          path: received
+      - name: Verify recovered paths and exact bytes
+        run: |
+          diff -r fixture received
+          cd received
+          sha256sum --check ../fixture.sha256
