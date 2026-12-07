@@ -31,9 +31,12 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = '3467c843a7c01b1a9ee0a69e873e4e31e6cab1bb'
           expected="$(printf '%s\n' apps/desktop/package-lock.json apps/desktop/package.json apps/desktop/src/vite-env.d.ts)"
           test "$(git diff --name-only '52015642210bd71f6a308d8f3e2727e1422c2752' HEAD)" = "$expected"
-          for path in apps/desktop/package-lock.json apps/desktop/package.json apps/desktop/src/vite-env.d.ts; do
-            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "FETCH_HEAD:$path")"
-          done
+          # The replacement branch predates other main changes, so compare merge trees, not branch file blobs.
+          git worktree add --detach "$RUNNER_TEMP/lanora-replay-33" '52015642210bd71f6a308d8f3e2727e1422c2752'
+          git -C "$RUNNER_TEMP/lanora-replay-33" -c user.name='LANORA validation' -c user.email='validation@example.invalid' merge --no-ff --no-edit '3467c843a7c01b1a9ee0a69e873e4e31e6cab1bb'
+          replay="$(git -C "$RUNNER_TEMP/lanora-replay-33" rev-parse HEAD)"
+          git diff --exit-code '05d847b652785d321a65656c934cb843d84138cb' "$replay" -- .
+          echo "PASS: actual main tree exactly equals tested replacement merged onto its agreed base"
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
