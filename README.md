@@ -47,32 +47,32 @@ For local development on the same computer, the API can be reached at `http://lo
 
 ## Run your own server with Docker Compose
 
-The supported self-hosted server runs on a Linux VPS using Docker Compose. Compose builds the Go API and Caddy containers from this repository and runs the pinned EasyTier relay image. Use the Compose file from the release branch to build the matching API from source.
+**Before you paste:** Point a hostname such as `games.example.com` at the VPS. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git and OpenSSL. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
 
-You need a Linux VPS with a public IP, a domain whose DNS points to that IP, Docker Engine with the Compose plugin, Git, and OpenSSL. Allow inbound **TCP 80 and 443**, **UDP 443**, and **TCP/UDP 11010** through both the VPS firewall and your hosting provider firewall. Port 8080 is internal; do not expose it publicly.
+LANORA's Docker Caddy uses ports 80 and 443. If another proxy already uses those ports (for example, Caddy for Lanowatch), **don't run both default setups on that IP**. Co-hosting needs one proxy with separate hostnames and private routes.
 
-On the VPS, run:
+**Paste this on the VPS:**
 
 ~~~sh
-git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git
-cd LANORA
+git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git && cd LANORA && bash scripts/setup-server.sh
+~~~
+
+1. Enter your hostname without `https://`. Keep **Yes** when asked whether to require a player password, then enter a password of at least 16 characters twice. Leave `.env` on the server; it's not for players.
+2. **Copy the HTTPS address printed at the end** into LANORA and choose **Connect to server**. Use that address in the app, not a local address or the game host's virtual IP.
+3. **Check from outside the VPS.** Replace the example hostname with yours:
+
+   ~~~sh
+   curl --fail https://games.example.com/api/v1/health
+   ~~~
+
+To print local service status or restart an existing setup, run the following **from the LANORA checkout**:
+
+~~~sh
+bash scripts/server.sh status
 bash scripts/setup-server.sh
 ~~~
 
-The setup script asks for the domain, creates a private `.env` file, generates an administrator token and a separate relay secret, validates the Compose configuration, and starts the services with `docker compose up -d --build`. It prints the HTTPS server address when it finishes. Keep `.env` private and never send it to players or commit it to Git.
-
-After DNS points to the VPS and Caddy has obtained its TLS certificate, verify the API health check over HTTPS:
-
-~~~sh
-curl --fail https://games.example.com/api/v1/health
-~~~
-
-Replace `games.example.com` with your domain. To inspect or update the stack from the repository directory, use:
-
-~~~sh
-docker compose ps
-docker compose logs --tail=100
-~~~
+The setup command reuses the saved settings. The status command is a local check; it doesn't confirm that the public relay works.
 
 To update the checkout and rebuild the services:
 
