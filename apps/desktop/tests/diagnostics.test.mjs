@@ -100,3 +100,15 @@ test('stale presence prevents a full peer-route pass', () => {
   const result = buildConnectionDiagnostics({ ...base, presenceFresh: false, reachablePeerCount: 3 });
   assert.equal(result.peerRoute.status, 'unknown');
 });
+
+test('IP timeout reports only fixed redacted native categories until an IP is assigned', () => {
+  for (const virtualIpIssue of ['rpc_timeout','rpc_failed','rpc_malformed','ip_missing']) {
+    const data = buildConnectionDiagnostics({ ...base, virtualIpAssigned:false, virtualIpIssue });
+    assert.equal(JSON.parse(serializeSafeDiagnostics(data)).virtualIpIssue, virtualIpIssue);
+  }
+  const raw = 'rpc said secret=private-token and ip=10.126.0.4';
+  const unexpected = buildConnectionDiagnostics({ ...base, virtualIpAssigned:false, virtualIpIssue:raw });
+  assert.equal(unexpected.virtualIpIssue,undefined);
+  assert.equal(JSON.parse(serializeSafeDiagnostics({...unexpected,virtualIpIssue:raw})).virtualIpIssue,undefined);
+  assert.equal(buildConnectionDiagnostics({...base,virtualIpIssue:'rpc_timeout'}).virtualIpIssue,undefined);
+});

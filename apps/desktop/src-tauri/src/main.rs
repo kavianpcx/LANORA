@@ -26,6 +26,17 @@ struct EngineStatus {
     virtual_ip: Option<String>,
     state: &'static str,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    virtual_ip_issue: Option<VirtualIpIssue>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VirtualIpIssue {
+    RpcTimeout,
+    RpcFailed,
+    RpcMalformed,
+    IpMissing,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -146,10 +157,11 @@ async fn engine_start(
     // EasyTier installation on its default 15888 port.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let portal = format!("127.0.0.1:{port}");
     let config = data_dir.join(format!("network-{}-{}.toml", std::process::id(), port));
     let quote = |s: &str| serde_json::to_string(s).unwrap();
     // DHCP is assigned by EasyTier. No exit node or default route is configured.
-    let contents = format!("instance_name = \"lanora-room\"\ndhcp = true\nstun_servers = []\nstun_servers_v6 = []\nrpc_portal = \"127.0.0.1:{port}\"\nlisteners = []\nexit_nodes = []\n\n[[peer]]\nuri = {}\n\n[network_identity]\nnetwork_name = {}\nnetwork_secret = {}\n\n[flags]\nenable_encryption = true\nenable_exit_node = false\n", quote(&cfg.peer_url), quote(&cfg.network_name), quote(&cfg.network_secret));
+    let contents = format!("instance_name = \"lanora-room\"\ndhcp = true\nstun_servers = []\nstun_servers_v6 = []\nlisteners = []\nexit_nodes = []\n\n[[peer]]\nuri = {}\n\n[network_identity]\nnetwork_name = {}\nnetwork_secret = {}\n\n[flags]\nenable_encryption = true\nenable_exit_node = false\n", quote(&cfg.peer_url), quote(&cfg.network_name), quote(&cfg.network_secret));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -183,6 +195,10 @@ async fn engine_start(
         .arg("--config-file")
         .arg(&config)
         .arg("--disable-env-parsing")
+        // EasyTier 2.6.4 starts its process-level RPC listener before loading
+        // the network TOML. Select the app-owned loopback address explicitly.
+        .arg("--rpc-portal")
+        .arg(&portal)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -213,6 +229,32 @@ fn find_ip(value: &Value) -> Option<String> {
     Some(ip.to_string())
 }
 
+// Only fixed categories leave this native boundary. EasyTier's raw RPC
+// payload and error output can contain private network configuration.
+fn classify_virtual_ip(
+    output: Result<std::io::Result<std::process::Output>, tokio::time::error::Elapsed>,
+) -> Result<String, VirtualIpIssue> {
+    let output = output.map_err(|_| VirtualIpIssue::RpcTimeout)?
+        .map_err(|_| VirtualIpIssue::RpcFailed)?;
+    if !output.status.success() {
+        return Err(VirtualIpIssue::RpcFailed);
+    }
+    classify_virtual_ip_json(&output.stdout)
+}
+
+fn classify_virtual_ip_json(bytes: &[u8]) -> Result<String, VirtualIpIssue> {
+    let value = serde_json::from_slice::<Value>(bytes).map_err(|_| VirtualIpIssue::RpcMalformed)?;
+    let fields = value.as_object().ok_or(VirtualIpIssue::RpcMalformed)?;
+    match fields.get("ipv4_addr") {
+        None | Some(Value::Null) => return Err(VirtualIpIssue::IpMissing),
+        Some(Value::String(raw)) if raw.is_empty() => return Err(VirtualIpIssue::IpMissing),
+        Some(Value::String(raw)) if raw.split('/').next().is_some_and(|part|
+            part.parse::<std::net::Ipv4Addr>().is_ok()) => {},
+        _ => return Err(VirtualIpIssue::RpcMalformed),
+    }
+    find_ip(&value).ok_or(VirtualIpIssue::IpMissing)
+}
+
 #[tauri::command]
 async fn engine_status(
     state: State<'_, Engine>,
@@ -225,6 +267,7 @@ async fn engine_status(
             virtual_ip: None,
             state: "stopped",
             error: None,
+            virtual_ip_issue: None,
         });
     };
     if let Some(code) = process.try_wait().map_err(|e| e.to_string())? {
@@ -237,6 +280,7 @@ async fn engine_status(
             virtual_ip: None,
             state: "failed",
             error: Some(format!("EasyTier exited: {code}")),
+            virtual_ip_issue: None,
         });
     }
     let portal = format!("127.0.0.1:{}", *state.rpc_port.lock().await);
@@ -256,11 +300,9 @@ async fn engine_status(
             .output(),
     )
     .await;
-    let ip = match output {
-        Ok(Ok(out)) if out.status.success() => serde_json::from_slice::<Value>(&out.stdout)
-            .ok()
-            .and_then(|v| find_ip(&v)),
-        _ => None,
+    let (ip, issue) = match classify_virtual_ip(output) {
+        Ok(ip) => (Some(ip), None),
+        Err(issue) => (None, Some(issue)),
     };
     Ok(EngineStatus {
         running: true,
@@ -271,6 +313,7 @@ async fn engine_status(
         },
         virtual_ip: ip,
         error: None,
+        virtual_ip_issue: issue,
     })
 }
 
@@ -374,6 +417,30 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn classifies_ip_rpc_without_exporting_its_output() {
+        assert_eq!(
+            classify_virtual_ip_json(br#"{"ipv4_addr":"10.126.1.2/24"}"#),
+            Ok("10.126.1.2".into())
+        );
+        for text in [r#"{"template":"credential"}"#, r#"{"ipv4_addr":"0.0.0.0"}"#, r#"{"ipv4_addr":null}"#] {
+            assert_eq!(classify_virtual_ip_json(text.as_bytes()), Err(VirtualIpIssue::IpMissing));
+        }
+        for text in [r#"[]"#, r#"{"ipv4_addr":42}"#, r#"{"ipv4_addr":"untrusted data"}"#, "not json"] {
+            assert_eq!(classify_virtual_ip_json(text.as_bytes()), Err(VirtualIpIssue::RpcMalformed));
+        }
+        let status = EngineStatus {
+            running: true,
+            virtual_ip: None,
+            state: "connecting",
+            error: None,
+            virtual_ip_issue: Some(VirtualIpIssue::RpcMalformed),
+        };
+        let report = serde_json::to_value(status).unwrap();
+        assert_eq!(report["virtualIpIssue"], "rpc_malformed");
+        assert!(report["error"].is_null());
+    }
+
     #[test]
     fn parses_real_easy_tier_peer_rows_and_keeps_unknown_latency_unknown() {
         let peers = parse_peer_statuses(&serde_json::json!([

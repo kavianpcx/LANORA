@@ -21,7 +21,7 @@ LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-su
 
 ## Start the LANORA server
 
-On your Linux VPS, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps), then run these two commands in order:
+On an Ubuntu 26.04 VPS, run these two commands as root; setup installs missing dependencies from the Ubuntu repositories. For other distributions, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps) first.
 
 **1. Download (first time only)**
 
@@ -37,9 +37,9 @@ bash LANORA/scripts/setup-server.sh
 
 On first run, press **Enter** to accept the suggested public IP. If none appears, enter the public IP from your VPS panel without `https://`.
 
-When asked `Require a password for players? [Y/n]`, press **Enter** to require one and enter it twice, or type `n` to skip it. Without a password, anyone who can reach the server can request to join.
+Choose **1 · Direct** to join one network using only the URL, or **2 · Shared** to create and join separate rooms by code. In Shared, the room creator can set an optional room password in the app. There is no setup password prompt on new installs.
 
-Paste the `https://…` address printed at the end into LANORA and click **Connect**.
+Paste the `https://…` address printed at the end into the matching LANORA client and click **Connect**. In Shared, choose **Create Room** or **Join Room**. The download links below are older; the new Shared flow requires the new client.
 
 [↻ Update the server](docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
 

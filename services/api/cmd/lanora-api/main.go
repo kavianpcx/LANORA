@@ -49,6 +49,10 @@ func main() {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+	if err := api.ValidateRoomMode(os.Getenv("LANORA_ROOM_MODE")); err != nil {
+		logger.Error("invalid server mode", "error", err)
+		os.Exit(1)
+	}
 	dbPath := env("LANORA_DB_PATH", "data/lanora.db")
 	db, err := store.Open(dbPath)
 	if err != nil {

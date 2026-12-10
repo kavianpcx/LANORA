@@ -220,21 +220,28 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertIn('setup-server.sh', result.stdout)
 
-    def test_fresh_setup_defaults_to_protected_and_allows_passwordless_choice(self):
-        root, result, calls = self.setup_server(
-            'games.example.org\n\nStrongPassword9!Word\nStrongPassword9!Word\n'
-        )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('password protection is enabled', result.stdout)
-        self.assertIn('player-auth set', calls.read_text())
-        self.assertNotIn('StrongPassword9!Word', result.stdout + result.stderr + calls.read_text())
-        self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o600)
+    def test_fresh_setup_defaults_to_shared_without_global_password(self):
+        for choice, mode in (('', 'shared'), ('2', 'shared'), ('1', 'direct')):
+            with self.subTest(mode=mode, choice=choice):
+                root, result, calls = self.setup_server(f'games.example.org\n{choice}\n')
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'Server mode: {mode}', result.stdout)
+                self.assertIn(f'LANORA_ROOM_MODE={mode}', (root / '.env').read_text())
+                self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o600)
+                self.assertNotIn('player-auth set', calls.read_text())
+                self.assertNotIn('player-auth disable', calls.read_text())
+                self.assertNotIn('Require a password for players', result.stdout)
+                if mode == 'direct':
+                    self.assertIn('open to anyone who can reach the URL', result.stdout)
 
-        root, result, calls = self.setup_server('games.example.org\nn\n')
+    def test_existing_modern_setup_does_not_change_room_mode_or_migrate(self):
+        env = '.ignored=0\nLANORA_PUBLIC_HOST=games.example.org\nLANORA_ROOM_MODE=direct\n'
+        root, result, calls = self.setup_server('', existing_env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('anyone who can reach this server may join', result.stdout)
-        self.assertIn('password protection is disabled', result.stdout)
-        self.assertIn('player-auth disable', calls.read_text())
+        self.assertEqual((root / '.env').read_text(), env)
+        self.assertNotIn('Migrated', result.stdout)
+        self.assertNotIn('player-auth set', calls.read_text())
+        self.assertNotIn('player-auth disable', calls.read_text())
 
     def test_existing_setup_preserves_env_and_migrates_old_code_without_prompt(self):
         existing_env = (

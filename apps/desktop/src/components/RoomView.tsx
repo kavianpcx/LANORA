@@ -5,6 +5,7 @@ import {
   buildConnectionDiagnostics,
   PEER_STATUS_MAX_AGE_MS,
   serializeSafeDiagnostics,
+  virtualIpIssueText,
 } from "../diagnostics";
 import { Avatar, type AvatarKind } from "./Avatar";
 import { avatars } from "./avatarData";
@@ -32,6 +33,7 @@ export function RoomView({
   onRetry,
   onLeave,
   onApprove,
+  onManagePassword,
 }: {
   room: ActiveRoom;
   serverAddress: string;
@@ -54,6 +56,7 @@ export function RoomView({
   onRetry: () => void;
   onLeave: () => void;
   onApprove: (id: string, approve: boolean) => void;
+  onManagePassword?: () => void;
 }) {
   const t = labels[lang];
   const members = room.members ?? [];
@@ -75,6 +78,7 @@ export function RoomView({
     tunnelRunning: tunnel.running,
     tunnelFailed: tunnel.state === "failed",
     virtualIpAssigned: Boolean(tunnel.virtualIp),
+    virtualIpIssue: tunnel.virtualIpIssue,
     presenceKnown: presenceUpdatedAt > 0,
     presenceFresh,
     expectedPeerCount: peerSummary.expectedPlayers,
@@ -125,6 +129,9 @@ export function RoomView({
     [t.diagnosticPlayerAuthorization, diagnosticState(diagnostics.playerAuthorization)],
     [t.diagnosticEasyTierProcess, diagnosticState(diagnostics.easyTierProcess)],
     [t.diagnosticVirtualIp, diagnosticState(diagnostics.virtualIpAssigned)],
+    ...(diagnostics.virtualIpIssue
+      ? [[lang === "fa" ? "جزئیات بررسی آی‌پی" : "IP check detail", virtualIpIssueText(diagnostics.virtualIpIssue, lang)] as [string, string]]
+      : []),
     [t.diagnosticPlayerPresence, diagnosticState(diagnostics.playerPresence)],
     [t.diagnosticOtherPlayers, numberFormat.format(diagnostics.peerRoute.totalPlayers)],
     [t.diagnosticPeerRoute, peerRouteSummary],
@@ -176,7 +183,7 @@ export function RoomView({
       <header className="app-room-heading">
         <div className="app-room-title">
           <span className="app-eyebrow">{lang === "fa" ? "شبکهٔ شما" : "YOUR NETWORK"}</span>
-          <h1 dir="auto">{room.roomId === "shared" ? t.sharedNetwork : room.name}</h1>
+          <h1 dir="auto">{room.name}</h1>
           <p className="app-room-server" dir="ltr" title={serverAddress}>
             <span>{t.server}: </span>
             <bdi>{serverAddress}</bdi>
@@ -220,6 +227,9 @@ export function RoomView({
               {retrying ? t.retrying : t.retry}
             </button>
           )}
+          {onManagePassword && <button className="app-button subtle" disabled={busy || disconnecting} onClick={onManagePassword}>
+            {lang === "fa" ? "رمز روم" : "Room password"}
+          </button>}
           <button className="app-button danger" disabled={busy || disconnecting} onClick={onLeave}>
             {disconnecting ? <RefreshCw size={16} className="spin" aria-hidden="true" /> : <Power size={16} aria-hidden="true" />}
             {disconnecting ? t.disconnecting : room.roomId === "shared" ? t.disconnect : room.role === "host" ? t.close : t.leave}

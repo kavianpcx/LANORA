@@ -12,12 +12,37 @@ export type DiagnosticState =
   | "observed"
   | "none_observed";
 
+export type VirtualIpIssue = "rpc_timeout" | "rpc_failed" | "rpc_malformed" | "ip_missing";
+
+export function safeVirtualIpIssue(value: unknown): VirtualIpIssue | undefined {
+  switch (value) {
+    case "rpc_timeout":
+    case "rpc_failed":
+    case "rpc_malformed":
+    case "ip_missing":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+export function virtualIpIssueText(value: VirtualIpIssue, lang: "en" | "fa") {
+  const copy: Record<VirtualIpIssue, [string, string]> = {
+    rpc_timeout: ["The local EasyTier status check timed out.", "بررسی وضعیت EasyTier محلی بیش از حد طول کشید."],
+    rpc_failed: ["The local EasyTier status check did not complete successfully.", "بررسی وضعیت EasyTier محلی موفق نبود."],
+    rpc_malformed: ["The local EasyTier status response was unreadable or unexpected.", "پاسخ وضعیت EasyTier محلی قابل خواندن نبود یا قالب مورد انتظار را نداشت."],
+    ip_missing: ["EasyTier responded but did not report a usable virtual IP.", "EasyTier پاسخ داد، اما آی‌پی مجازی قابل استفاده‌ای گزارش نکرد."],
+  };
+  return copy[value][lang === "fa" ? 1 : 0];
+}
+
 export type ConnectionDiagnostics = {
   checkedAt: string;
   backend: "pass" | "fail";
   playerAuthorization: "pass" | "fail" | "pending";
   easyTierProcess: "pass" | "fail" | "unknown";
   virtualIpAssigned: "pass" | "fail" | "unknown";
+  virtualIpIssue?: VirtualIpIssue;
   playerPresence: "pass" | "stale" | "unknown";
   peerRoute: {
     status: "pass" | "partial" | "unknown" | "not_checked";
@@ -42,6 +67,7 @@ type DiagnosticInput = {
   tunnelRunning: boolean;
   tunnelFailed: boolean;
   virtualIpAssigned: boolean;
+  virtualIpIssue?: VirtualIpIssue;
   presenceKnown: boolean;
   presenceFresh: boolean;
   expectedPeerCount: number;
@@ -82,6 +108,7 @@ export function buildConnectionDiagnostics(input: DiagnosticInput): ConnectionDi
         : "fail",
     easyTierProcess: input.tunnelRunning ? "pass" : input.tunnelFailed ? "fail" : "unknown",
     virtualIpAssigned: input.virtualIpAssigned ? "pass" : input.tunnelFailed ? "fail" : "unknown",
+    virtualIpIssue: input.virtualIpAssigned ? undefined : safeVirtualIpIssue(input.virtualIpIssue),
     playerPresence: !input.presenceKnown ? "unknown" : input.presenceFresh ? "pass" : "stale",
     peerRoute: {
       status: routeStatus,
@@ -114,6 +141,7 @@ export function serializeSafeDiagnostics(snapshot: ConnectionDiagnostics) {
     playerAuthorization: snapshot.playerAuthorization,
     easyTierProcess: snapshot.easyTierProcess,
     virtualIpAssigned: snapshot.virtualIpAssigned,
+    virtualIpIssue: safeVirtualIpIssue(snapshot.virtualIpIssue),
     playerPresence: snapshot.playerPresence,
     peerRoute: {
       status: snapshot.peerRoute.status,

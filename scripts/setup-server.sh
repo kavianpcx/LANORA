@@ -2,8 +2,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ! -f docker-compose.yml || ! -f .env.example ]]; then echo 'Run this from a LANORA checkout.' >&2; exit 1; fi
-if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then echo 'Install Docker Engine and the Docker Compose plugin first: https://docs.docker.com/engine/install/' >&2; exit 1; fi
-if ! command -v openssl >/dev/null; then echo 'Install openssl first.' >&2; exit 1; fi
+has_runtime() {
+  command -v docker >/dev/null && command -v curl >/dev/null && command -v openssl >/dev/null &&
+    command -v ip >/dev/null && command -v ss >/dev/null &&
+    docker compose version >/dev/null 2>&1 && docker buildx version >/dev/null 2>&1
+}
+if ! has_runtime; then
+  os_id=$(sed -n 's/^ID=//p' /etc/os-release 2>/dev/null | tr -d '"')
+  os_version=$(sed -n 's/^VERSION_ID=//p' /etc/os-release 2>/dev/null | tr -d '"')
+  if [[ "$os_id:$os_version" != 'ubuntu:26.04' ]] || (( EUID != 0 )); then
+    echo 'Install Docker Engine, Compose, Buildx, curl, OpenSSL and iproute2 first (or run as root on Ubuntu 26.04 to install them automatically).' >&2
+    exit 1
+  fi
+  printf '%s\n' 'Installing the required packages from the configured Ubuntu repositories…'
+  apt-get update </dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    docker.io docker-compose-v2 docker-buildx ca-certificates curl openssl iproute2 </dev/null
+  has_runtime || { echo 'Required tools are still unavailable.' >&2; exit 1; }
+  systemctl start docker </dev/null
+fi
+docker info >/dev/null 2>&1 || { echo 'Cannot reach Docker. Check the service and your Docker permissions.' >&2; exit 1; }
 verify_ip_https() {
   printf '%s\n' 'Waiting for the trusted HTTPS certificate and the LANORA API…'
   local ready=0 attempt
@@ -26,7 +44,9 @@ if [[ -e .env ]]; then
   echo 'Existing .env found. Keeping its settings and starting the current services.'
   docker compose config --quiet >/dev/null
   docker compose up -d --build
-  bash scripts/server.sh migrate-legacy-player-code
+  if ! grep -Eq '^LANORA_ROOM_MODE=(direct|shared)$' .env; then
+    bash scripts/server.sh migrate-legacy-player-code
+  fi
   public_host="$(sed -n 's/^LANORA_PUBLIC_HOST=//p' .env | head -n 1)"
   printf '\nLANORA services started.\n'
   bash scripts/server.sh status || true
@@ -96,22 +116,25 @@ elif ! is_dns_hostname "$host"; then
   exit 1
 fi
 printf 'Planned client URL: https://%s\n' "$host"
+printf '%s\n' \
+  '1  Direct: anyone who can reach the URL can join the same network.' \
+  '2  Shared: create or join rooms by code; the room owner can add a password in the app.'
 while true; do
-  read -r -p 'Require a password for players? [Y/n]: ' password_choice
-  case "${password_choice,,}" in
-    ''|y|yes) require_player_password=1; break ;;
-    n|no) require_player_password=0; break ;;
-    *) echo 'Choose Yes or No.' ;;
+  read -r -p 'Server mode [1/2, default 2]: ' mode_choice || { echo 'No mode selected.' >&2; exit 1; }
+  case "${mode_choice,,}" in
+    1|direct) room_mode=direct; break ;;
+    ''|2|shared) room_mode=shared; break ;;
+    *) echo 'Choose 1 (Direct) or 2 (Shared).' ;;
   esac
 done
-if [[ "$require_player_password" == 0 ]]; then
-  echo 'WARNING: anyone who can reach this server may join its shared gaming network.'
-  echo 'Passwordless player access does not change administrator or EasyTier relay security.'
+if [[ "$room_mode" == direct ]]; then
+  echo 'Direct access is open to anyone who can reach the URL. Use it only on a trusted or access-controlled server.'
 fi
 admin_secret="$(openssl rand -hex 32)"
 relay_secret="$(openssl rand -hex 32)"
 umask 077
 sed -e "s/^LANORA_PUBLIC_HOST=.*/LANORA_PUBLIC_HOST=$host/" \
+    -e "s/^LANORA_ROOM_MODE=.*/LANORA_ROOM_MODE=$room_mode/" \
     -e "s/^LANORA_ADMIN_TOKEN=.*/LANORA_ADMIN_TOKEN=$admin_secret/" \
     -e "s/^LANORA_RELAY_SECRET=.*/LANORA_RELAY_SECRET=$relay_secret/" \
     -e "s|^LANORA_RELAY_PEER_URL=.*|LANORA_RELAY_PEER_URL=tcp://$host:11010|" \
@@ -120,11 +143,6 @@ if ((ip_https)); then printf '\nLANORA_CADDY_CONFIG=Caddyfile.ip\n' >> .env; fi
 unset admin_secret relay_secret
 if ! docker compose config --quiet >/dev/null 2>&1; then echo 'Compose configuration failed. Check .env.' >&2; exit 1; fi
 docker compose up -d --build
-if [[ "$require_player_password" == 1 ]]; then
-  bash scripts/server.sh player-auth enable
-else
-  bash scripts/server.sh player-auth disable
-fi
 printf '\nLANORA containers started. Current local service status:\n'
 bash scripts/server.sh status || true
 if ((ip_https)); then
@@ -132,10 +150,9 @@ if ((ip_https)); then
 else
   printf 'Player address (verify HTTPS from another network): https://%s\n' "$host"
 fi
-if [[ "$require_player_password" == 0 ]]; then
-  printf 'Player password protection is disabled. Anyone who can reach this server may join.\n'
-else
-  printf 'Player password protection is enabled. Share your chosen password privately.\n'
+printf 'Server mode: %s\n' "$room_mode"
+if [[ "$room_mode" == shared ]]; then
+  printf '%s\n' 'Open the matching LANORA client, then choose Create Room or Join Room. Set a room password in the app if you want one.'
 fi
 printf 'Open inbound TCP 80/443 and TCP/UDP 11010. Check health with:\n  curl -f https://%s/api/v1/health\n' "$host"
 

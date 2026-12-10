@@ -28,6 +28,7 @@ import (
 )
 
 type API struct {
+	roomMode   roomMode
 	db         *store.DB
 	log        *slog.Logger
 	adminToken string
@@ -53,6 +54,7 @@ type room struct {
 	CreatedAt         string   `json:"createdAt"`
 	NetworkGeneration int64    `json:"networkGeneration"`
 	Members           []member `json:"members"`
+	HasPassword       *bool    `json:"hasPassword,omitempty"`
 }
 type member struct {
 	UserID   string `json:"userId"`
@@ -74,6 +76,13 @@ type errorInfo struct {
 var codeRE = regexp.MustCompile(`^[A-Z0-9-]{8,32}$`)
 
 func New(db *store.DB, log *slog.Logger, admin string) http.Handler {
+	mode, err := parseRoomMode(getenv("LANORA_ROOM_MODE"))
+	if err != nil {
+		log.Error("invalid server mode", "error", err)
+		return securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeErr(w, http.StatusServiceUnavailable, "server_mode_invalid", "The server mode is not configured correctly")
+		}))
+	}
 	originList := strings.Split(env("LANORA_ALLOWED_ORIGINS", "tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:1420,http://127.0.0.1:1420"), ",")
 	origins := map[string]bool{}
 	for _, o := range originList {
@@ -81,8 +90,13 @@ func New(db *store.DB, log *slog.Logger, admin string) http.Handler {
 			origins[o] = true
 		}
 	}
-	a := &API{db: db, log: log, adminToken: admin, origins: origins, attempts: map[string][]time.Time{}, events: map[string]map[chan []byte]bool{}}
-	a.configureSharedNetwork(env("LANORA_SHARED_NETWORK_CODE", ""))
+	a := &API{roomMode: mode, db: db, log: log, adminToken: admin, origins: origins, attempts: map[string][]time.Time{}, events: map[string]map[chan []byte]bool{}}
+	switch mode {
+	case modeLegacy:
+		a.configureSharedNetwork(env("LANORA_SHARED_NETWORK_CODE", ""))
+	case modeDirect:
+		a.configureDirectNetwork()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", a.health)
 	mux.HandleFunc("GET /api/v1/connection-info", a.connectionInfo)
@@ -98,6 +112,7 @@ func New(db *store.DB, log *slog.Logger, admin string) http.Handler {
 	mux.HandleFunc("GET /api/v1/rooms/{id}/membership", a.membership)
 	mux.HandleFunc("GET /api/v1/rooms/{id}/network", a.networkConfig)
 	mux.HandleFunc("PATCH /api/v1/rooms/{id}/profile", a.updateRoomProfile)
+	mux.HandleFunc("PATCH /api/v1/rooms/{id}/password", a.updateRoomPassword)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/leave", a.leaveRoom)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/approve", a.approve)
 	mux.HandleFunc("POST /api/v1/rooms/{id}/invite/rotate", a.rotateInvite)
@@ -111,7 +126,7 @@ func New(db *store.DB, log *slog.Logger, admin string) http.Handler {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not_found", "مسیر پیدا نشد")
 	})
-	return securityHeaders(a.cors(rateLimit(a, mux)))
+	return securityHeaders(a.cors(a.modeRoutes(rateLimit(a, mux))))
 }
 func env(key, fallback string) string {
 	if v := strings.TrimSpace(getenv(key)); v != "" {
@@ -188,7 +203,10 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_capacity", "ظرفیت باید بین ۲ تا ۳۲ باشد")
 		return
 	}
-	if in.Visibility == "" {
+	if a.roomMode == modeShared {
+		in.Visibility = "private"
+		in.RequireApproval = false
+	} else if in.Visibility == "" {
 		in.Visibility = "public"
 	}
 	if in.Visibility != "private" && in.Visibility != "public" {
@@ -232,7 +250,7 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec(`INSERT INTO rooms(id,name,host_id,host_token_hash,invite_hash,password_hash,network_secret,max_players,visibility,game_name,approval,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, in.Name, userID, hash(token), hash(invite), passwordHash, secret, in.MaxPlayers, in.Visibility, in.GameName, in.RequireApproval, ts)
+	_, e = tx.Exec(`INSERT INTO rooms(id,name,host_id,host_token_hash,invite_hash,password_hash,network_secret,max_players,visibility,game_name,approval,created_at,room_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, in.Name, userID, hash(token), hash(invite), passwordHash, secret, in.MaxPlayers, in.Visibility, in.GameName, in.RequireApproval, ts, a.roomMode)
 	if e != nil {
 		serverError(w, e)
 		return
@@ -258,6 +276,10 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 // Public rooms reveal only their display metadata. Membership tokens and tunnel
 // credentials are never included in discovery results.
 func (a *API) listRooms(w http.ResponseWriter, r *http.Request) {
+	if a.roomMode == modeShared {
+		writeJSON(w, http.StatusOK, map[string]any{"rooms": []any{}})
+		return
+	}
 	rows, e := a.db.Query(`SELECT r.id,r.name,r.game_name,r.max_players,r.approval,r.accepting,COUNT(m.user_id) FROM rooms r LEFT JOIN members m ON m.room_id=r.id AND m.status IN ('approved','pending') WHERE r.visibility='public' GROUP BY r.id ORDER BY r.created_at DESC LIMIT 100`)
 	if e != nil {
 		serverError(w, e)
@@ -305,7 +327,8 @@ func (a *API) joinRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	in.DeviceID, in.Avatar = deviceID, existingAvatar(a.db, deviceID, avatar)
 	in.InviteCode = strings.ToUpper(strings.TrimSpace(in.InviteCode))
-	if (in.InviteCode == "" && in.RoomID == "") || (in.InviteCode != "" && !codeRE.MatchString(in.InviteCode)) || runeLen(in.Username) < 2 || runeLen(in.Username) > 32 || len(in.Password) > 128 {
+	if (a.roomMode == modeShared && (in.InviteCode == "" || in.RoomID != "")) ||
+		(in.InviteCode == "" && in.RoomID == "") || (in.InviteCode != "" && !codeRE.MatchString(in.InviteCode)) || runeLen(in.Username) < 2 || runeLen(in.Username) > 32 || len(in.Password) > 128 {
 		writeErr(w, 400, "invalid_input", "نام، روم یا کد دعوت معتبر نیست")
 		return
 	}
@@ -314,9 +337,9 @@ func (a *API) joinRoom(w http.ResponseWriter, r *http.Request) {
 	var count, approval, accepting int
 	var e error
 	if in.InviteCode != "" {
-		e = a.db.QueryRow(`SELECT id,name,max_players,visibility,approval,accepting,password_hash FROM rooms WHERE invite_hash=?`, hash(in.InviteCode)).Scan(&rm.ID, &rm.Name, &rm.MaxPlayers, &rm.Visibility, &approval, &accepting, &ph)
+		e = a.db.QueryRow(`SELECT id,name,max_players,visibility,approval,accepting,password_hash FROM rooms WHERE invite_hash=? AND room_mode=?`, hash(in.InviteCode), a.roomMode).Scan(&rm.ID, &rm.Name, &rm.MaxPlayers, &rm.Visibility, &approval, &accepting, &ph)
 	} else {
-		e = a.db.QueryRow(`SELECT id,name,max_players,visibility,approval,accepting,password_hash FROM rooms WHERE id=? AND visibility='public'`, in.RoomID).Scan(&rm.ID, &rm.Name, &rm.MaxPlayers, &rm.Visibility, &approval, &accepting, &ph)
+		e = a.db.QueryRow(`SELECT id,name,max_players,visibility,approval,accepting,password_hash FROM rooms WHERE id=? AND visibility='public' AND room_mode=?`, in.RoomID, a.roomMode).Scan(&rm.ID, &rm.Name, &rm.MaxPlayers, &rm.Visibility, &approval, &accepting, &ph)
 	}
 	if errors.Is(e, sql.ErrNoRows) {
 		writeErr(w, 404, "room_not_found", "روم پیدا نشد")
@@ -409,7 +432,7 @@ func (a *API) membership(w http.ResponseWriter, r *http.Request) {
 	}
 	var p principal
 	var status string
-	e := a.db.QueryRow(`SELECT user_id,username,role,room_id,status FROM members WHERE token_hash=?`, hash(raw)).Scan(&p.UserID, &p.Username, &p.Role, &p.RoomID, &status)
+	e := a.db.QueryRow(`SELECT user_id,username,role,room_id,status FROM members WHERE token_hash=? AND room_id IN (SELECT id FROM rooms WHERE room_mode=?)`, hash(raw), a.roomMode).Scan(&p.UserID, &p.Username, &p.Role, &p.RoomID, &status)
 	if e != nil {
 		writeErr(w, 401, "unauthorized", "توکن معتبر نیست")
 		return
@@ -462,7 +485,7 @@ func (a *API) leaveRoom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 401, "unauthorized", "Room token required")
 		return
 	}
-	if e := a.db.QueryRow(`SELECT user_id,role,room_id FROM members WHERE token_hash=?`, hash(raw)).Scan(&p.UserID, &p.Role, &p.RoomID); e != nil {
+	if e := a.db.QueryRow(`SELECT user_id,role,room_id FROM members WHERE token_hash=? AND room_id IN (SELECT id FROM rooms WHERE room_mode=?)`, hash(raw), a.roomMode).Scan(&p.UserID, &p.Role, &p.RoomID); e != nil {
 		writeErr(w, 401, "unauthorized", "Invalid membership")
 		return
 	}
@@ -637,7 +660,7 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (principal, b
 		return principal{}, false
 	}
 	var p principal
-	e := a.db.QueryRow(`SELECT user_id,username,role,room_id FROM members WHERE token_hash=? AND status='approved'`, hash(raw)).Scan(&p.UserID, &p.Username, &p.Role, &p.RoomID)
+	e := a.db.QueryRow(`SELECT user_id,username,role,room_id FROM members WHERE token_hash=? AND status='approved' AND room_id IN (SELECT id FROM rooms WHERE room_mode=?)`, hash(raw), a.roomMode).Scan(&p.UserID, &p.Username, &p.Role, &p.RoomID)
 	if e != nil {
 		writeErr(w, 401, "unauthorized", "توکن معتبر نیست یا عضویت تأیید نشده")
 		return principal{}, false
@@ -648,9 +671,13 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (principal, b
 func (a *API) loadRoom(id string) room {
 	var x room
 	var approval, accept int
-	e := a.db.QueryRow(`SELECT id,name,host_id,max_players,visibility,game_name,approval,accepting,created_at,network_generation FROM rooms WHERE id=?`, id).Scan(&x.ID, &x.Name, &x.HostID, &x.MaxPlayers, &x.Visibility, &x.GameName, &approval, &accept, &x.CreatedAt, &x.NetworkGeneration)
+	var hasPassword bool
+	e := a.db.QueryRow(`SELECT id,name,host_id,max_players,visibility,game_name,approval,accepting,created_at,network_generation,password_hash<>'' FROM rooms WHERE id=?`, id).Scan(&x.ID, &x.Name, &x.HostID, &x.MaxPlayers, &x.Visibility, &x.GameName, &approval, &accept, &x.CreatedAt, &x.NetworkGeneration, &hasPassword)
 	if e != nil {
 		return x
+	}
+	if a.roomMode == modeShared {
+		x.HasPassword = &hasPassword
 	}
 	x.Approval = approval == 1
 	x.Accepting = accept == 1

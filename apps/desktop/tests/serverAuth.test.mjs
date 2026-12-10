@@ -30,3 +30,15 @@ test('player credentials follow discovered server policy', () => {
   assert.deepEqual(playerJoinCredentials('password_required', 'secret'), { password: 'secret' });
   assert.deepEqual(playerJoinCredentials('legacy_password', ' old-code '), { code: 'old-code' });
 });
+
+test('explicit shared and direct are distinguished; older servers keep legacy flows', async () => {
+  const { discoverServerAccess } = await import('../.test-build/serverAuth.js');
+  const get = info => discoverServerAccess('https://server', async () => info);
+  assert.deepEqual(await get({roomMode:'direct',playerAuth:'passwordless'}), {roomMode:'direct',playerAuth:'passwordless'});
+  assert.deepEqual(await get({roomMode:'shared',playerAuth:'passwordless'}), {roomMode:'shared',playerAuth:'passwordless'});
+  assert.deepEqual(await get({playerAuth:'passwordless'}), {roomMode:'legacy',playerAuth:'passwordless'});
+  assert.deepEqual(await get({playerAuth:'password_required'}), {roomMode:'legacy',playerAuth:'password_required'});
+  for (const info of [{roomMode:'future',playerAuth:'passwordless'}, {roomMode:'direct',playerAuth:'password_required'}]) {
+    await assert.rejects(get(info), error => error.code === 'connection_info_invalid');
+  }
+});

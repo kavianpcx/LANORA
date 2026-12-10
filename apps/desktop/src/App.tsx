@@ -24,9 +24,10 @@ import brand from "./brand.svg";
 import { labels } from "./labels";
 import { api, friendlyError, normalize, RequestError } from "./api";
 import {
-  discoverPlayerAuth,
+  discoverServerAccess,
   playerJoinCredentials,
   type PlayerAuthMode,
+  type ServerRoomMode,
 } from "./serverAuth";
 import { deriveConnectionStatus, type ConnectionStage } from "./connectionStatus";
 import { PLAYER_PRESENCE_MAX_AGE_MS } from "./diagnostics";
@@ -83,6 +84,7 @@ export default function App() {
       ? (saved as AvatarKind)
       : "fox";
   });
+  const [serverRoomMode, setServerRoomMode] = useState<ServerRoomMode | null>(null);
   const [roomsLoading, setRoomsLoading] = useState(false);
   const [roomsFailed, setRoomsFailed] = useState(false);
   const [serverInput, setServerInput] = useState(
@@ -93,6 +95,9 @@ export default function App() {
   const [playerPassword, setPlayerPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [passwordError, setPasswordError] = useState("");
+  const [manageRoomPassword, setManageRoomPassword] = useState(false);
+  const [roomPasswordError, setRoomPasswordError] = useState("");
+  const [joinPasswordNeeded, setJoinPasswordNeeded] = useState(false);
   const [connectionStage, setConnectionStage] = useState<ConnectionStage>("idle");
   const [peerStatuses, setPeerStatuses] = useState<PeerStatus[]>([]);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
@@ -451,22 +456,22 @@ export default function App() {
     }
   }
   useEffect(() => {
-    if (!server || room) return;
+    if (!server || room || serverRoomMode !== "legacy") return;
     const timer = window.setInterval(() => {
       void loadRooms().catch(() => {});
     }, 10000);
     return () => window.clearInterval(timer);
-  }, [server, room]);
+  }, [server, room, serverRoomMode]);
   useEffect(() => {
     if (!room || room.roomId === "shared" || room.status !== "approved" || !server) return;
     let active = true;
     let inFlight = false;
     const controller = new AbortController();
     const refresh = async () => {
-      if (inFlight) return;
+      if (inFlight || leaveBusy.current) return;
       inFlight = true;
       try {
-        const current = await api<{ members: Member[]; networkGeneration: number }>(
+        const current = await api<{ members: Member[]; networkGeneration: number; hasPassword?: boolean }>(
           server,
           `/api/v1/rooms/${room.roomId}`,
           room.accessToken,
@@ -474,7 +479,7 @@ export default function App() {
           undefined,
           { signal: controller.signal },
         );
-        if (active) {
+        if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) {
           if (networkGenerationRef.current.roomId !== room.roomId) {
             networkGenerationRef.current = {
               roomId: room.roomId,
@@ -484,19 +489,24 @@ export default function App() {
           const previousGeneration = networkGenerationRef.current.generation;
           const rotate = previousGeneration != null && current.networkGeneration !== previousGeneration;
           networkGenerationRef.current.generation = current.networkGeneration;
-          setRoom((old) => (old ? { ...old, members: current.members, networkGeneration: current.networkGeneration } : null));
+          setRoom((old) => (old?.roomId === room.roomId ? {
+            ...old,
+            members: current.members,
+            networkGeneration: current.networkGeneration,
+            ...(current.hasPassword == null ? {} : { hasPassword: current.hasPassword }),
+          } : old));
           setPresenceUpdatedAt(Date.now());
           if (rotate && room.status === "approved") {
             try {
               await invoke("engine_stop");
-              if (active) await startTunnel(room.roomId, room.accessToken, server);
+              if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) await startTunnel(room.roomId, room.accessToken, server);
             } catch (rotationError) {
               if (active) setError(friendlyError(rotationError, lang));
             }
           }
         }
       } catch (e) {
-        if (active) {
+        if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) {
           if (!(e instanceof RequestError && ["network", "timeout", "cancelled"].includes(e.code))) {
             setError(friendlyError(e, lang));
           }
@@ -509,7 +519,7 @@ export default function App() {
           ) {
             try {
               await invoke("engine_stop");
-              if (active) {
+              if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) {
                 setTunnel({
                   running: false,
                   virtualIp: null,
@@ -541,7 +551,7 @@ export default function App() {
     let inFlight = false;
     const controller = new AbortController();
     const poll = async () => {
-      if (inFlight) return;
+      if (inFlight || leaveBusy.current) return;
       inFlight = true;
       try {
         const status = await api<{ status: string }>(
@@ -552,7 +562,7 @@ export default function App() {
           undefined,
           { signal: controller.signal },
         );
-        if (!active) return;
+        if (!active || leaveBusy.current || roomRef.current?.accessToken !== room.accessToken) return;
         if (status.status === "approved") {
           setRoom((old) => (old ? { ...old, status: "approved" } : null));
           await startTunnel(room.roomId, room.accessToken);
@@ -620,6 +630,7 @@ export default function App() {
     const delay = Math.min(8000, 1000 * 2 ** reconnectAttempt) + Math.floor(Math.random() * 500);
     setReconnecting(true);
     const timer = window.setTimeout(async () => {
+      if (leaveBusy.current || roomRef.current?.accessToken !== room.accessToken) return;
       setReconnectAttempt(attempt);
       setReconnecting(true);
       setTunnel({ running: false, virtualIp: null, state: "connecting", error: null });
@@ -637,7 +648,7 @@ export default function App() {
     let active = true;
     let inFlight = false;
     const heartbeat = async () => {
-      if (inFlight) return;
+      if (inFlight || leaveBusy.current) return;
       inFlight = true;
       try {
         const current = await api<{ members: Member[] }>(
@@ -646,18 +657,18 @@ export default function App() {
           room.accessToken,
           { virtualIp: tunnel.virtualIp || "" },
         );
-        if (active) {
+        if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) {
           setRoom((old) => (old ? { ...old, members: current.members } : null));
           setPresenceUpdatedAt(Date.now());
         }
       } catch (e) {
         if (
-          active &&
+          active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken &&
           e instanceof RequestError &&
           [401, 403].includes(e.status ?? 0)
         ) {
           await invoke("engine_stop").catch(() => {});
-          if (active) {
+          if (active && !leaveBusy.current && roomRef.current?.accessToken === room.accessToken) {
             setTunnel({
               running: false,
               virtualIp: null,
@@ -735,23 +746,24 @@ export default function App() {
         const current = await invoke<EngineStatus>("engine_status").catch(
           () => null,
         );
-        if (!active) return;
+        if (!active || leaveBusy.current || roomRef.current?.accessToken !== room.accessToken) return;
         if (current?.virtualIp || current?.state === "failed") {
           setTunnel(current);
           return;
         }
         await invoke("engine_stop");
         if (active) {
-          setTunnel({
+          setTunnel((previous) => ({
             running: false,
             virtualIp: null,
             state: "failed",
             error: "EasyTier did not report a virtual IP within 60 seconds",
-          });
+            virtualIpIssue: current?.virtualIpIssue ?? previous.virtualIpIssue,
+          }));
           setError(
             lang === "fa"
-              ? "تا یک دقیقه آی‌پی مجازی دریافت نشد. وضعیت سرور و پورت‌های رله را بررسی کنید و دوباره تلاش کنید."
-              : "No virtual IP arrived within a minute. Check the server and relay ports, then retry.",
+              ? "تا یک دقیقه نشد آی‌پی مجازی را تأیید کنیم. دسترسی به سرور یا پورت رله به‌تنهایی آماده‌بودن تونل را ثابت نمی‌کند."
+              : "LANORA could not verify a virtual IP within a minute. A working server address or an open relay port does not prove that the tunnel is ready.",
           );
         }
       } catch (e) {
@@ -788,6 +800,9 @@ export default function App() {
     setBusy(true);
     setError("");
     setPasswordError("");
+    setServerRoomMode(null);
+    setPasswordPromptMode(null);
+    setPlayerPassword("");
     setConnectionStage("server");
     try {
       const url = await connectServer(rawAddress);
@@ -796,9 +811,18 @@ export default function App() {
         return;
       }
       localStorage.setItem("lanora.desktopServer", url);
-      const playerAuth = await discoverPlayerAuth(url, api);
+      const { playerAuth, roomMode } = await discoverServerAccess(url, api);
+      setServerRoomMode(roomMode);
+      if (roomMode === "shared") {
+        setConnectionStage("idle");
+        if (onboarding && mode === "settings") {
+          setOnboarding(false);
+          setMode(null);
+        }
+        return;
+      }
       if (playerAuth === "passwordless") {
-        await joinSharedNetwork(url, "", playerAuth);
+        await joinSharedNetwork(url, "", playerAuth, roomMode);
         return;
       }
       setPlayerPassword("");
@@ -819,6 +843,7 @@ export default function App() {
     url: string,
     password: string,
     mode: PlayerAuthMode,
+    roomMode: ServerRoomMode = "legacy",
   ) {
     setConnectionStage("authenticating");
     const joined = await api<{
@@ -835,7 +860,7 @@ export default function App() {
     });
     const active: ActiveRoom = {
       roomId: "shared",
-      name: labels[lang].sharedNetwork,
+      name: roomMode === "direct" ? (lang === "fa" ? "شبکهٔ مستقیم" : "Direct network") : labels[lang].sharedNetwork,
       accessToken: joined.accessToken,
       selfUserId: joined.userId,
       role: "member",
@@ -881,7 +906,7 @@ export default function App() {
     configuredNetwork?: Network,
     automaticRecovery = false,
   ) {
-    if (tunnelBusy.current) return;
+    if (tunnelBusy.current || leaveBusy.current) return;
     if (!automaticRecovery) {
       setReconnectAttempt(0);
       setReconnecting(false);
@@ -962,7 +987,12 @@ export default function App() {
     setBusy(true);
     setError("");
     setSettingsError("");
-    const data = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    if (mode === "join" || mode === "create") {
+      const field = form.elements.namedItem("password");
+      if (field instanceof HTMLInputElement) field.value = "";
+    }
     try {
       if (mode === "settings" && !onboarding) {
         const avatarChanged = avatar !== settingsSnapshot.current.avatar;
@@ -1059,7 +1089,7 @@ export default function App() {
         setMode(null);
         return;
       }
-      if (!server) throw new Error("Connect to your server first.");
+      if (!server || !serverRoomMode || serverRoomMode === "direct") throw new RequestError("connection_info_invalid");
       if (!name || name.trim().length < 2) {
         openSettings();
         throw new Error("Set your display name first.");
@@ -1070,14 +1100,14 @@ export default function App() {
           accessToken: string;
           inviteCode: string;
           userId: string;
-          room: { name: string };
+          room: { name: string; hasPassword?: boolean };
         }>(server, "/api/v1/rooms", undefined, {
           name: String(data.get("roomName")),
           gameName: String(data.get("game") || ""),
-          maxPlayers: Number(data.get("players")),
-          visibility: data.get("visible") ? "public" : "private",
-          password: String(data.get("password") || ""),
-          requireApproval: Boolean(data.get("approval")),
+          maxPlayers: Number(data.get("players") || 8),
+          visibility: serverRoomMode === "legacy" && data.get("visible") ? "public" : "private",
+          ...(data.get("password") ? { password: String(data.get("password")) } : {}),
+          requireApproval: serverRoomMode === "legacy" && Boolean(data.get("approval")),
           username: name,
           deviceId: localDeviceId(),
           avatar,
@@ -1090,6 +1120,7 @@ export default function App() {
           selfUserId: created.userId,
           role: "host",
           status: "approved",
+          hasPassword: created.room.hasPassword,
         };
         setRoom(active);
         setPresenceUpdatedAt(Date.now());
@@ -1105,10 +1136,10 @@ export default function App() {
           username: name,
           deviceId: localDeviceId(),
           avatar,
-          password: String(data.get("password") || ""),
-          ...(selectedRoom
+          ...(data.get("password") ? { password: String(data.get("password")) } : {}),
+          ...(selectedRoom && serverRoomMode === "legacy"
             ? { roomId: selectedRoom.id }
-            : { inviteCode: String(data.get("code") || "") }),
+            : { inviteCode: String(data.get("code") || "").trim() }),
         });
         setRoom({
           roomId: joined.roomId,
@@ -1125,7 +1156,10 @@ export default function App() {
       setMode(null);
       setSelectedRoom(null);
     } catch (e) {
-      if (mode === "settings" || mode === "profile") {
+      if (mode === "join" && serverRoomMode === "shared" && e instanceof RequestError && e.code === "invalid_password") {
+        setJoinPasswordNeeded(true);
+        setError(lang === "fa" ? "برای ورود، رمز درست روم را وارد کنید." : "Enter the correct room password to join.");
+      } else if (mode === "settings" || mode === "profile") {
         setSettingsError(
           e instanceof RequestError
             ? friendlyError(e, lang)
@@ -1179,6 +1213,8 @@ export default function App() {
           revokeWarning = true;
         }
       }
+      // In-flight room/status callbacks must not stop or replace a new network.
+      roomRef.current = null;
       setRoom(null);
       setConnectionStage("idle");
       setPeerStatuses([]);
@@ -1189,7 +1225,7 @@ export default function App() {
             : "This device disconnected, but the server could not confirm removal. Your online presence will expire after its heartbeat timeout.",
         );
       }
-      void loadRooms().catch(() => {});
+      if (serverRoomMode === "legacy") void loadRooms().catch(() => {});
       return true;
     } catch (e) {
       setError(friendlyError(e, lang));
@@ -1197,6 +1233,45 @@ export default function App() {
     } finally {
       leaveBusy.current = false;
       setDisconnecting(false);
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!room) {
+      setManageRoomPassword(false);
+      setRoomPasswordError("");
+    }
+  }, [room?.roomId]);
+  function closeRoomPassword() {
+    if (busy) return;
+    setManageRoomPassword(false);
+    setRoomPasswordError("");
+  }
+  async function submitRoomPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !server || serverRoomMode !== "shared" || !room || room.role !== "host" || room.status !== "approved") return;
+    const form = event.currentTarget;
+    const passwordInput = form.elements.namedItem("roomPassword");
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const remove = submitter instanceof HTMLButtonElement && submitter.value === "remove";
+    const password = remove || !(passwordInput instanceof HTMLInputElement) ? "" : passwordInput.value;
+    if (!remove && (password.length === 0 || new TextEncoder().encode(password).length > 128)) {
+      setRoomPasswordError(lang === "fa" ? "رمز نمی‌تواند خالی یا بیشتر از ۱۲۸ بایت باشد." : "Use a nonempty password of up to 128 bytes.");
+      return;
+    }
+    form.reset();
+    setBusy(true);
+    setRoomPasswordError("");
+    try {
+      const result = await api<{ hasPassword: boolean }>(server, `/api/v1/rooms/${room.roomId}/password`, room.accessToken, { password }, "PATCH");
+      setRoom((old) => old?.roomId === room.roomId ? { ...old, hasPassword: result.hasPassword } : old);
+      setManageRoomPassword(false);
+      setNotice(remove
+        ? (lang === "fa" ? "رمز روم حذف شد." : "Room password removed.")
+        : (lang === "fa" ? "رمز روم به‌روزرسانی شد." : "Room password updated."));
+    } catch (e) {
+      setRoomPasswordError(friendlyError(e, lang));
+    } finally {
       setBusy(false);
     }
   }
@@ -1236,6 +1311,8 @@ export default function App() {
     }
   }
   const openJoin = (r: ListedRoom | null) => {
+    setJoinPasswordNeeded(false);
+    setError("");
     setSelectedRoom(r);
     setMode("join");
     setError("");
@@ -1358,9 +1435,7 @@ export default function App() {
                 {room
                   ? room.status === "pending"
                     ? `${room.name} · ${t.pending}`
-                    : room.roomId === "shared"
-                      ? t.sharedNetwork
-                      : room.name
+                    : room.name
                   : lang === "fa"
                     ? t.connect
                     : "Connect to your server"}
@@ -1455,6 +1530,7 @@ export default function App() {
                   onChange={(e) => {
                     updateServerAddress(e.target.value);
                     clearServer();
+                    setServerRoomMode(null);
                     roomsVersion.current++;
                     setPublicRooms([]);
                   }}
@@ -1499,7 +1575,28 @@ export default function App() {
               )}
             </section>
             </>}
-            {!room && server && (
+            {!room && server && serverRoomMode === "shared" && (
+              <section className="app-server-card" aria-label={lang === "fa" ? "روم‌های سرور مشترک" : "Shared server rooms"}>
+                <div className="app-toolbar" dir={lang === "fa" ? "rtl" : "ltr"}>
+                  <div>
+                    <span className="app-eyebrow">{lang === "fa" ? "سرور مشترک" : "SHARED SERVER"}</span>
+                    <h2>{lang === "fa" ? "یک روم بسازید یا وارد شوید" : "Create or join a room"}</h2>
+                    <p className="app-hint">{lang === "fa"
+                      ? "هر روم شبکهٔ بازی خودش را دارد. برای ورود کد روم را از میزبان بگیرید."
+                      : "Each room has its own game network. Ask the host for their room code to join."}</p>
+                  </div>
+                  <div className="app-actions">
+                    <button className="app-button secondary" disabled={!serverReachable || busy} onClick={() => openJoin(null)}>
+                      <Link2 size={16} />{lang === "fa" ? "ورود با کد روم" : "Join by room code"}
+                    </button>
+                    <button className="app-button primary" disabled={!serverReachable || busy} onClick={() => { setError(""); setMode("create"); }}>
+                      <Plus size={17} />{t.create}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+            {!room && server && serverRoomMode === "legacy" && (
               <details
                 className="app-advanced"
                 onToggle={(event) => {
@@ -1635,6 +1732,10 @@ export default function App() {
                 onRetry={() => void retryTunnel()}
                 onLeave={() => void leave()}
                 onApprove={(id, approved) => void approve(id, approved)}
+                onManagePassword={serverRoomMode === "shared" && room.role === "host" && room.status === "approved" ? () => {
+                  setRoomPasswordError("");
+                  setManageRoomPassword(true);
+                } : undefined}
               />
             )}
             {!server && (
@@ -1890,7 +1991,7 @@ export default function App() {
                           autoFocus
                         />
                       </label>
-                      <div className="app-form-row">
+                      {serverRoomMode === "legacy" && <div className="app-form-row">
                         <label>
                           {t.game}
                           <input name="game" maxLength={64} />
@@ -1904,23 +2005,25 @@ export default function App() {
                             <option>32</option>
                           </select>
                         </label>
-                      </div>
+                      </div>}
                       <label>
                         {t.password}
                         <input
                           name="password"
                           type="password"
+                          autoComplete="new-password"
                           maxLength={128}
                         />
                       </label>
-                      <label className="app-check">
+                      {serverRoomMode === "shared" && <small>{lang === "fa" ? "اختیاری: بعداً هم می‌توانید رمز روم را تغییر دهید." : "Optional. You can change the room password later."}</small>}
+                      {serverRoomMode === "legacy" && <><label className="app-check">
                         <input name="visible" type="checkbox" defaultChecked />
                         {t.visibility}
                       </label>
                       <label className="app-check">
                         <input name="approval" type="checkbox" />
                         {t.approval}
-                      </label>
+                      </label></>}
                     </>
                   )}
                   {mode === "join" && (
@@ -1938,6 +2041,7 @@ export default function App() {
                           {t.invite}
                           <input
                             name="code"
+                            onChange={() => { if (joinPasswordNeeded) { setJoinPasswordNeeded(false); setError(""); } }}
                             dir="ltr"
                             autoFocus
                             required
@@ -1945,11 +2049,14 @@ export default function App() {
                           />
                         </label>
                       )}
-                      <label>
-                        {t.password}
-                        <input name="password" type="password" />
-                      </label>
-                      <small>{t.noPassword}</small>
+                      {(serverRoomMode === "legacy" || joinPasswordNeeded) && <>
+                        <label>
+                          {joinPasswordNeeded ? t.passwordInput : t.password}
+                          <input name="password" type="password" autoComplete="off" maxLength={128} required={serverRoomMode === "shared"} autoFocus={joinPasswordNeeded} />
+                        </label>
+                        {serverRoomMode === "legacy" && <small>{t.noPassword}</small>}
+                      </>}
+                      {serverRoomMode === "shared" && !joinPasswordNeeded && <small>{lang === "fa" ? "اگر روم رمز داشته باشد، در مرحلهٔ بعد از شما می‌پرسیم." : "If the room is password-protected, LANORA will ask for it next."}</small>}
                     </>
                   )}
                   {mode === "settings" && settingsError && (
@@ -2026,6 +2133,36 @@ export default function App() {
                                 : mode === "create"
                                   ? t.create
                                   : t.join}
+                      </button>
+                    </div>
+                  </footer>
+                </form>
+              </div>
+            </Modal>
+          )}
+          {manageRoomPassword && room?.role === "host" && serverRoomMode === "shared" && (
+            <Modal label={lang === "fa" ? "رمز روم" : "Room password"} onClose={closeRoomPassword}>
+              <div className="app-dialog" dir={lang === "fa" ? "rtl" : "ltr"}>
+                <header className="app-dialog-header">
+                  <h2>{lang === "fa" ? "رمز روم" : "Room password"}</h2>
+                  <p>{lang === "fa"
+                    ? "این تغییر فقط روی ورودهای بعدی اثر دارد، نه اعضای فعلی. رمز فعلی نشان داده نمی‌شود."
+                    : "This changes future joins only. Current members stay connected, and the existing password is never shown."}</p>
+                </header>
+                <form className="app-form app-dialog-form" onSubmit={submitRoomPassword}>
+                  <div className="app-dialog-body">
+                    <label>
+                      {lang === "fa" ? "رمز جدید" : "New password"}
+                      <input name="roomPassword" type="password" dir="ltr" autoComplete="new-password" maxLength={128} required autoFocus disabled={busy} />
+                    </label>
+                    {roomPasswordError && <p className="app-error" role="alert">{roomPasswordError}</p>}
+                  </div>
+                  <footer className="app-dialog-footer">
+                    <button className="app-button subtle" type="button" disabled={busy} onClick={closeRoomPassword}>{t.cancel}</button>
+                    <div className="app-dialog-footer-actions">
+                      <button className="app-button primary" type="submit" disabled={busy}>{t.save}</button>
+                      <button className="app-button secondary" type="submit" value="remove" formNoValidate disabled={busy || room.hasPassword === false}>
+                        {lang === "fa" ? "حذف رمز" : "Remove password"}
                       </button>
                     </div>
                   </footer>

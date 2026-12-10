@@ -23,33 +23,12 @@ cd LANORA
 bash scripts/setup-server.sh
 ~~~
 
-The installer asks for the domain pointed at the VPS. Enter it without `https://`, for example `games.example.com`.
+On the first run, press Enter to use the detected public IP, or enter your VPS public IPv4 or real domain without `https://`.
 
-On a fresh installation, it then asks:
+- **1 · Direct:** one shared network; anyone who can reach the URL can join. Use this only on a trusted or access-controlled server.
+- **2 · Shared (default):** invite-only rooms. Enter the URL in the matching client, then choose **Create Room** or **Join Room**. Share the server URL and the room code. The room creator can set an optional password from the app; changing it applies to future joins.
 
-~~~text
-Require a password for players? [Y/n]:
-~~~
-
-Press Enter or type `yes` to require a password. This is the default and is recommended for public servers. The installer starts the services, then asks for the password twice:
-
-~~~text
-Enter player password:
-Confirm player password:
-~~~
-
-Input stays hidden while you type. Passwords need at least 12 characters and either 16 characters or three character types (lowercase, uppercase, digits, symbols), with a maximum of 128 bytes. LANORA stores a PBKDF2-SHA256 password hash; it does not print or save the plain password in `.env`.
-
-Type `no` to allow passwordless player joins. The installer warns that anyone who can reach the server may join its shared gaming network. This choice affects player access only; administrator authentication and EasyTier relay credentials remain protected.
-
-At the end, the installer shows the service status and a player address such as:
-
-~~~text
-Players connect to: https://games.example.com
-Player password protection is enabled. Share your chosen password privately.
-~~~
-
-For passwordless setup, it instead says that anyone who can reach the server may join. Share the HTTPS address with players. Share the password privately only when protection is enabled.
+The setup script does not ask for a player password on a new install. Existing deployments retain their saved mode and access policy; restarting does not migrate them into the new flows. Update the desktop clients before switching an existing installation to Shared. Use the HTTPS URL printed by the server.
 
 ## 3. Check the server from the VPS
 

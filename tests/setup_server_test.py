@@ -51,7 +51,7 @@ exit 0
     def setup(self, hostname, route_ip, block_ports=False):
         return subprocess.run(
             ["bash", "LANORA/scripts/setup-server.sh"],
-            input=f"{hostname}\n\nstrong-test-password\nstrong-test-password\n",
+            input=f"{hostname}\n\n",
             cwd=self.root, env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports))},
             capture_output=True, text=True, timeout=10,
         )
@@ -62,7 +62,7 @@ exit 0
         self.assertNotIn("Detected public IPv4", result.stdout)
         self.assertIn("hosting panel", result.stdout)
         self.assertIn("Player address (verify HTTPS from another network): https://games.example.org", result.stdout)
-        self.assertNotIn("strong-test-password", result.stdout + result.stderr)
+        self.assertIn("Server mode: shared", result.stdout)
         env = self.checkout / ".env"
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
         self.assertIn("LANORA_RELAY_PEER_URL=tcp://games.example.org:11010", env.read_text())

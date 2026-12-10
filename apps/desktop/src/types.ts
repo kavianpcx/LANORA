@@ -1,9 +1,12 @@
+import type { VirtualIpIssue } from "./diagnostics";
+
 export type Lang = "en" | "fa";
 export type EngineStatus = {
   running: boolean;
   virtualIp: string | null;
   state: string;
   error: string | null;
+  virtualIpIssue?: VirtualIpIssue;
 };
 export type Member = {
   userId: string;
@@ -36,6 +39,7 @@ export type ActiveRoom = {
   accessToken: string;
   selfUserId?: string;
   inviteCode?: string;
+  hasPassword?: boolean;
   role: "host" | "member";
   status: string;
   members?: Member[];

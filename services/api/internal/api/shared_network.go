@@ -113,7 +113,7 @@ func (a *API) updateSharedProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var deviceID string
-	if err := a.db.QueryRow(`SELECT device_id FROM shared_members WHERE token_hash=?`, tokenHash).Scan(&deviceID); err != nil {
+	if err := a.db.QueryRow(`SELECT device_id FROM `+a.networkMembersTable()+` WHERE token_hash=?`, tokenHash).Scan(&deviceID); err != nil {
 		writeErr(w, 401, "unauthorized", "Network token is invalid")
 		return
 	}
@@ -123,7 +123,7 @@ func (a *API) updateSharedProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE shared_members SET username=? WHERE token_hash=?`, in.Username, tokenHash); err == nil {
+	if _, err = tx.Exec(`UPDATE `+a.networkMembersTable()+` SET username=? WHERE token_hash=?`, in.Username, tokenHash); err == nil {
 		err = storePlayerProfile(tx, deviceID, in.Username, in.Avatar)
 	}
 	if err != nil {
@@ -288,16 +288,23 @@ func (a *API) loadSharedNetwork() (sharedNetworkState, error) {
 }
 
 func (a *API) connectionInfo(w http.ResponseWriter, r *http.Request) {
-	state, err := a.loadSharedNetwork()
-	if err != nil {
-		writeErr(w, 503, "shared_network_unconfigured", "Server connection information is unavailable")
-		return
+	info := map[string]string{"serverName": "LANORA Server", "apiVersion": "v1"}
+	if a.roomMode != modeLegacy {
+		info["roomMode"] = string(a.roomMode)
 	}
-	writeJSON(w, 200, map[string]string{
-		"serverName": "LANORA Server",
-		"playerAuth": state.PlayerAuth,
-		"apiVersion": "v1",
-	})
+	if a.roomMode == modeShared {
+		// Shared authenticates rooms rather than the whole server. Old clients
+		// cannot use /network/join, irrespective of how they interpret this.
+		info["playerAuth"] = "passwordless"
+	} else {
+		state, err := a.loadPlayerNetwork()
+		if err != nil {
+			writeErr(w, 503, "shared_network_unconfigured", "Server connection information is unavailable")
+			return
+		}
+		info["playerAuth"] = state.PlayerAuth
+	}
+	writeJSON(w, 200, info)
 }
 
 type playerAuthUpdate struct {
@@ -307,6 +314,12 @@ type playerAuthUpdate struct {
 
 func (a *API) adminPlayerAuth(w http.ResponseWriter, r *http.Request) {
 	if !a.authorizeAdmin(w, r) {
+		return
+	}
+	if a.roomMode != modeLegacy {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"playerAuth": "passwordless", "configured": true, "roomMode": a.roomMode,
+		})
 		return
 	}
 	state, err := a.loadSharedNetwork()
@@ -322,6 +335,10 @@ func (a *API) adminPlayerAuth(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) updateAdminPlayerAuth(w http.ResponseWriter, r *http.Request) {
 	if !a.authorizeAdmin(w, r) {
+		return
+	}
+	if a.roomMode != modeLegacy {
+		writeErr(w, http.StatusConflict, "server_mode_conflict", "Server-wide player passwords are only available in legacy mode")
 		return
 	}
 	var in playerAuthUpdate
@@ -440,7 +457,7 @@ func (a *API) joinSharedNetwork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_input", "Device id or player name is invalid")
 		return
 	}
-	state, err := a.loadSharedNetwork()
+	state, err := a.loadPlayerNetwork()
 	if err != nil {
 		writeErr(w, 503, "shared_network_unconfigured", "Shared network access is not configured")
 		return
@@ -482,7 +499,7 @@ func (a *API) joinSharedNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(
-		`INSERT INTO shared_members(device_id, user_id, username, token_hash, virtual_ip, last_seen)
+		`INSERT INTO `+a.networkMembersTable()+`(device_id, user_id, username, token_hash, virtual_ip, last_seen)
 		 VALUES(?, ?, ?, ?, '', ?)
 		 ON CONFLICT(device_id) DO UPDATE SET
 		   user_id=excluded.user_id,
@@ -531,7 +548,7 @@ func (a *API) sharedNetworkConfig(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.authenticateShared(w, r); !ok {
 		return
 	}
-	state, err := a.loadSharedNetwork()
+	state, err := a.loadPlayerNetwork()
 	if err != nil {
 		writeErr(w, 503, "shared_network_unconfigured", "Shared network access is not configured")
 		return
@@ -563,7 +580,7 @@ func (a *API) sharedNetworkHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := a.db.Exec(
-		"UPDATE shared_members SET virtual_ip=?, last_seen=? WHERE token_hash=?",
+		"UPDATE "+a.networkMembersTable()+" SET virtual_ip=?, last_seen=? WHERE token_hash=?",
 		in.VirtualIP, time.Now().Unix(), tokenHash,
 	)
 	if err != nil {
@@ -588,7 +605,7 @@ func (a *API) leaveSharedNetwork(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := a.db.Exec("DELETE FROM shared_members WHERE token_hash=?", tokenHash); err != nil {
+	if _, err := a.db.Exec("DELETE FROM "+a.networkMembersTable()+" WHERE token_hash=?", tokenHash); err != nil {
 		serverError(w, err)
 		return
 	}
@@ -602,7 +619,7 @@ func (a *API) authenticateShared(w http.ResponseWriter, r *http.Request) (string
 		return "", false
 	}
 	var userID string
-	err := a.db.QueryRow("SELECT user_id FROM shared_members WHERE token_hash=?", hash(raw)).Scan(&userID)
+	err := a.db.QueryRow("SELECT user_id FROM "+a.networkMembersTable()+" WHERE token_hash=?", hash(raw)).Scan(&userID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeErr(w, 401, "unauthorized", "Network token is invalid")
@@ -617,7 +634,7 @@ func (a *API) authenticateShared(w http.ResponseWriter, r *http.Request) (string
 func (a *API) listSharedMembers() ([]sharedNetworkMember, error) {
 	cutoff := time.Now().Add(-30 * time.Second).Unix()
 	rows, err := a.db.Query(
-		`SELECT m.user_id,m.username,COALESCE(p.avatar,'fox'),m.virtual_ip FROM shared_members m
+		`SELECT m.user_id,m.username,COALESCE(p.avatar,'fox'),m.virtual_ip FROM `+a.networkMembersTable()+` m
 		 LEFT JOIN player_profiles p ON p.device_id=m.device_id WHERE m.last_seen>=? ORDER BY m.username,m.user_id`,
 		cutoff,
 	)
