@@ -3,13 +3,11 @@
 
 # LANORA
 
-Development candidate: 0.3.0-alpha.4. The published downloads below remain on 0.3.0-alpha.3 until verification is complete.
-
 **Connect to your private game network, copy the host’s virtual IP, and play.**
 
 LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-supported games over the internet. One person runs the server on a Linux VPS. Players install the desktop app, enter the server address, and provide a password only when the server owner requires one. There is no account and no website.
 
-> **Status: experimental alpha.** `v0.3.0-alpha.3` is available for Windows and Linux with signed updater packages. Upgrades from installed `v0.3.0-alpha.2` passed on Windows and Ubuntu 24.04 test runners with the released packages, including relaunch and profile persistence. Public-network Windows multiplayer, direct P2P, and game-specific LAN discovery remain unverified.
+> **Current release: 0.3.0-alpha.4 (experimental pre-release).** This desktop update fixes how LANORA reads its virtual IP from EasyTier. The exact published Windows installer obtained a virtual IP on a private test network, and Windows confirmed it on the network adapter. Debian installation and the API/VPS command checks passed CI. An existing server does not need to be reinstalled for this fix. The downloads include Tauri updater signatures and checksums. If you have `v0.2.0-alpha.8` or earlier, download the new installer manually. Cross-Internet Windows gameplay, direct P2P/NAT traversal and game-specific LAN discovery remain unverified.
 >
 > **Security limit:** Changing the player-password policy revokes API sessions and rotates the current network identity, but cannot force a modified client already connected to the old EasyTier overlay to disconnect. Ask all players to fully disconnect and rejoin after a policy change.
 
@@ -49,9 +47,9 @@ Paste the `https://…` address printed at the end into LANORA and click **Conne
 
 These links point to the `v0.3.0-alpha.3` prerelease. Both installers are signed, and the release includes SHA-256 checksums and detached signatures. The app’s live updater manifest is published at the [updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json).
 
-- **Windows 10/11 x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sig)
-- **Linux x64 (.deb):** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sig)
-- [View release notes and all assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.3)
+- **Windows 10/11 x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sig)
+- **Linux x64 (.deb):** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sig)
+- [View release notes and all assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.4)
 
 The Linux amd64 package was tested on Ubuntu 24.04 and requires glibc 2.39 or newer.
 
