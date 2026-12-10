@@ -7,7 +7,7 @@
 
 LANORA is an open-source, self-hosted virtual LAN app for games with LAN support. One person runs the server stack on a Linux VPS with Docker Compose. Players install the native desktop app, enter the server’s address, and enter a password only if the server asks for one. There is no account or hosted LANORA service.
 
-> **Current release: 0.3.0-alpha.3 (experimental pre-release).** The release includes signed Windows and Debian packages, checksums, detached signatures, and a Tauri updater manifest. CI passed frontend/native and isolated Linux networking tests, API/VPS checks, Windows installer build/install/launch, Linux package build/install/launch, and updater signature verification. The v0.2.0-alpha.8 app has no updater, so the first updater-enabled version needs manual installation. Isolated Windows and Linux tests verified the signed upgrade from alpha.2 to alpha.3, including relaunch. Windows-to-Windows public-network play, Windows game traffic, direct P2P/NAT traversal, and game-specific LAN discovery are not verified.
+> **Current release: 0.3.0-alpha.4 (experimental pre-release).** This desktop update fixes how LANORA reads its virtual IP from EasyTier. The exact published Windows installer obtained a virtual IP on a private test network, and Windows confirmed it on the network adapter. Debian installation and the API/VPS command checks passed CI. An existing server does not need to be reinstalled for this fix. The downloads include Tauri updater signatures and checksums. If you have `v0.2.0-alpha.8` or earlier, download the new installer manually. Cross-Internet Windows gameplay, direct P2P/NAT traversal and game-specific LAN discovery remain unverified.
 >
 > **Access warning:** A public room without a password lets anyone who can reach the server request membership. Only share private-room invite codes with intended players. A modified client may retain EasyTier network data after leaving; treat it as active until that client fully disconnects.
 
@@ -23,9 +23,9 @@ LANORA is an open-source, self-hosted virtual LAN app for games with LAN support
 
 ## Download LANORA
 
-- **Windows 10/11, x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe.sig)
-- **Linux x64, glibc 2.39 or newer:** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_amd64.deb.sig)
-- [Release notes and all release assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.3) · [Live updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json)
+- **Windows 10/11, x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sig)
+- **Linux x64, glibc 2.39 or newer:** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sig)
+- [Release notes and all release assets](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.4) · [Live updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json)
 
 Verify the downloaded file against its SHA-256 sidecar before installing it.
 
