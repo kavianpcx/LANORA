@@ -37,7 +37,7 @@ bash LANORA/scripts/setup-server.sh
 
 Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, or type the public IP shown in your VPS panel. A DNS hostname pointing at the VPS also works.
 
-**Before you run it:** Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP**. Keep **8080** private.
+**Before you run it:** Install [Docker Engine, Compose and Buildx](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. On Ubuntu 26.04, the distro packages are `docker.io`, `docker-compose-v2`, and `docker-buildx`. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP**. Keep **8080** private.
 
 If Lanowatch or another service already uses **80/443** on this IP, stop here rather than starting a second Caddy. The stock setups cannot both claim those ports. Use a separate VPS or have your administrator configure one reverse proxy for both apps.
 
