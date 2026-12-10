@@ -1,0 +1,62 @@
+name: Installed Windows Direct and Shared preview acceptance
+on:
+  push:
+    branches: [qa/lanora-room-modes-native]
+    paths: [.github/workflows/test-lanora-room-modes-qa.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  installed:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Fetch and verify exact preview installer from the isolated staging run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo=$env:GITHUB_REPOSITORY
+          $runId='48605074570'
+          $stageHead='undefined'
+          git diff --exit-code '549be4e388b6c13c7e3f4dd878b4f7eb5bf1e616' HEAD -- apps/desktop services/api
+          if($LASTEXITCODE -ne 0){throw 'Acceptance source differs from staged product source'}
+          $success=$false
+          for($i=0;$i -lt 100;$i++){
+            $run=(gh api "repos/$repo/actions/runs/$runId") | ConvertFrom-Json
+            if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $stageHead){throw 'Artifact run does not match staging head'}
+            if($run.status -eq 'completed'){
+              if($run.conclusion -ne 'success'){throw 'Staging build did not pass'}
+              $success=$true;break
+            }
+            Start-Sleep -Seconds 7
+          }
+          if(!$success){throw 'Staging package not ready'}
+          $list=(gh api "repos/$repo/actions/runs/$runId/artifacts") | ConvertFrom-Json
+          $artifact=@($list.artifacts|Where-Object {$_.name -eq 'lanora-room-modes-windows-preview' -and !$_.expired})
+          if($artifact.Length -ne 1 -or $artifact[0].digest -notmatch '^sha256:[0-9a-f]{64}$'){throw 'Expected one checksum-addressed artifact'}
+          $digest=$artifact[0].digest.Substring(7)
+          $endpoint="repos/$repo/actions/artifacts/$($artifact[0].id)/zip"
+          $archive=Join-Path $env:RUNNER_TEMP 'native-preview.zip'
+          $download=Start-Process gh -ArgumentList @('api',$endpoint) -RedirectStandardOutput $archive -Wait -PassThru
+          if($download.ExitCode -ne 0 -or (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Preview ZIP HTTPS download or digest verification failed'}
+          Expand-Archive $archive -DestinationPath 'native-preview' -Force
+          $exe='native-preview/LANORA-room-modes-preview-x64.exe'
+          $actual=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected=(Get-Content 'native-preview/SHA256SUMS.txt' -Raw).Trim()
+          if($expected -ne "$actual  LANORA-room-modes-preview-x64.exe"){throw 'Exact installer digest did not match staging sidecar'}
+          Write-Host "Native acceptance installer SHA256: $actual"
+      - name: Run installed Direct, Shared host, and Shared guest with actual EasyTier
+        shell: pwsh
+        run: ./tests/native-room-modes.ps1 -Installer native-preview/LANORA-room-modes-preview-x64.exe
