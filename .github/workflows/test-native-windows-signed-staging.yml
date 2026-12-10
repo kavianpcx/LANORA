@@ -1,0 +1,38 @@
+name: LANORA exact signed staged Windows native QA
+on:
+  push:
+    branches:
+      - test/lanora-native-windows-alpha4-stage-20261210
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-staged-installed-native:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: server-v0.3.0-1
+          path: qa-server
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Materialize exact signed stage artifacts and check checksums
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/signed-artifact-smoke.ps1
+      - name: Install exact alpha.4 and prove actual Windows IPv4 through GUI via private relay
+        shell: pwsh
+        env:
+          LANORA_QA_PRIVATE_RELAY: '1'
+        run: ./tests/native-windows-ip.ps1
