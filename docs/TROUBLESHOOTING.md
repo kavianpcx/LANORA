@@ -36,9 +36,11 @@ bash scripts/server.sh status
 
 ## No virtual IP appears
 
+If you are on `v0.3.0-alpha.3`, [update the desktop app to `v0.3.0-alpha.4`](https://github.com/kavianpcx/LANORA/releases/tag/v0.3.0-alpha.4). This release fixes a mismatch between the local control port EasyTier opens and the one the app reads. There is no need to reinstall the server for this fix.
+
 The control API being reachable only proves that the server can authorize the client. The Windows/Linux adapter still needs to start. Retry from the app, check that LANORA is allowed to create its virtual adapter, and ask the operator to confirm the relay container is running. Do not disable the firewall globally.
 
-On Linux, the packaged EasyTier binary needs the network capability configured by package installation. On Windows, allow the adapter/driver prompt if one is shown. The alpha has only been installed and launched by CI on Windows; a real Windows tunnel has not yet been verified.
+On Linux, the packaged EasyTier binary needs the network capability configured by package installation. On Windows, allow the adapter/driver prompt if one is shown. The exact alpha.4 Windows installer obtained an OS-verified virtual IP in a private Windows test network. Windows gameplay through a public VPS or across different ISPs was not tested end to end.
 
 ## A friend is listed as app-online, but the game cannot reach them
 
