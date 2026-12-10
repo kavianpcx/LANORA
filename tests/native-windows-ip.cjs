@@ -39,11 +39,11 @@ let stage = 'native WebView2 launch';
   console.log('Installed UI submitted server URL and entered the server network without a password.');
   stage = 'real EasyTier virtual IP';
   const nativeStatus=()=>page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
-  await expect.poll(async()=>{
-    const s=await nativeStatus();
-    return s?.running===true && s.state==='tunnel_ready' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(s.virtualIp ?? '');
-  },{timeout:70000,intervals:[300,500,1000,2000]}).toBe(true);
+  // Let the application do normal status checking. Repeated direct polling of
+  // engine_status would contend with its own CLI process and mutex.
+  await expect(page.locator('.app-my-ip-copy strong')).toHaveText(/^\d{1,3}(?:\.\d{1,3}){3}$/, {timeout:72000});
   const proof=await nativeStatus();
+  if (!proof?.running || proof.state!=='tunnel_ready' || !proof.virtualIp) throw Error('Native result not ready');
   await expect(page.locator('.app-my-ip-copy strong')).toHaveText(proof.virtualIp,{timeout:10000});
   await fs.writeFile(process.env.LANORA_QA_NATIVE_RESULT,JSON.stringify({ip:proof.virtualIp}));
   console.log('Real EasyTier reported a virtual IP and the installed LANORA UI showed the same address.');
@@ -53,6 +53,7 @@ let stage = 'native WebView2 launch';
     const s=await page?.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
     if(s) status=JSON.stringify({running:s.running===true,state:['stopped','connecting','tunnel_ready','failed'].includes(s.state)?s.state:'other',ipReported:typeof s.virtualIp==='string'});
   } catch{}
-  console.error('Native Windows QA failed at '+stage+'; redacted native status: '+status);
+  const uiTimeout = await page?.getByText(/virtual IP arrived within a minute|verify a virtual IP within a minute/i).first().isVisible().catch(()=>false);
+  console.error('Native Windows QA failed at '+stage+'; UI reported IP timeout: '+Boolean(uiTimeout)+'; redacted native status: '+status);
   process.exitCode=1;
 }).finally(()=>{ process.exit(process.exitCode ?? 0); });

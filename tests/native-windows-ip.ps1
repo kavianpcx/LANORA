@@ -21,6 +21,9 @@ $appPath = Get-ChildItem $destination -Filter 'lanora-desktop.exe' -Recurse -Fil
 $core = Get-ChildItem $destination -Filter 'easytier-core.exe' -Recurse -File | Select-Object -First 1
 $cli = Get-ChildItem $destination -Filter 'easytier-cli.exe' -Recurse -File | Select-Object -First 1
 if (!$appPath -or !$core -or !$cli) { throw 'Installed LANORA or bundled EasyTier program missing' }
+$wintunPackaged = [bool](Get-ChildItem $destination -Filter 'wintun*.dll' -Recurse -File | Select-Object -First 1)
+Write-Host "Standalone Wintun DLL present in installed package: $wintunPackaged (binary may bundle its own)."
+
 & $core.FullName --version
 if ($LASTEXITCODE -ne 0) { throw 'Installed EasyTier cannot execute' }
 
@@ -58,6 +61,7 @@ $relayArgs = @('--no-tun', '--network-name', 'lanora-qa-relay-control', '--netwo
 $relay = $null
 $api = $null
 $desktop = $null
+$observation = $null
 try {
   $relay = Start-Process $core.FullName -ArgumentList $relayArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'relay.stdout') -RedirectStandardError (Join-Path $root 'relay.stderr')
   $api = Start-Process $serverExe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'api.stdout') -RedirectStandardError (Join-Path $root 'api.stderr')
@@ -87,6 +91,59 @@ try {
   if (!$relayUp) { throw 'Disposable EasyTier relay never opened its loopback TCP port' }
   Write-Host 'Disposable alpha.3-compatible passwordless API and EasyTier TCP relay are listening on loopback.'
   $desktop = Start-Process $appPath.FullName -PassThru
+  $observation = Start-Job -ArgumentList $desktop.Id, $cli.FullName, $root -ScriptBlock {
+    param([int]$DesktopId,[string]$Cli,[string]$Root)
+    $processSeen=$false; $relayTcp=$false; $rpcListener=$false; $deviceSeen=$false; $adapterIpv4=$false
+    $rpcResults=[Collections.Generic.HashSet[string]]::new()
+    $until=[DateTime]::UtcNow.AddSeconds(82)
+    $nextRpc=[DateTime]::UtcNow
+    while ([DateTime]::UtcNow -lt $until) {
+      $coreProcess = Get-CimInstance Win32_Process -Filter "ParentProcessId=$DesktopId AND Name='easytier-core.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($coreProcess) {
+        $processSeen=$true
+        $rel = Get-NetTCPConnection -OwningProcess $coreProcess.ProcessId -RemotePort 18469 -State Established -ErrorAction SilentlyContinue
+        if ($rel) { $relayTcp=$true }
+        $rpc = Get-NetTCPConnection -OwningProcess $coreProcess.ProcessId -State Listen -ErrorAction SilentlyContinue |
+          Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -First 1
+        if ($rpc) {
+          $rpcListener=$true
+          if ([DateTime]::UtcNow -ge $nextRpc) {
+            $nextRpc=[DateTime]::UtcNow.AddSeconds(12)
+            $out=Join-Path $Root 'local-rpc.stdout'
+            $err=Join-Path $Root 'local-rpc.stderr'
+            try {
+              $proc=Start-Process $Cli -ArgumentList @('-p',"127.0.0.1:$($rpc.LocalPort)",'-n','lanora-room','-o','json','node') -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+              if (!$proc.WaitForExit(3500)) {
+                Stop-Process -Id $proc.Id -ErrorAction SilentlyContinue
+                $null=$rpcResults.Add('timeout')
+              } elseif ($proc.ExitCode -ne 0) { $null=$rpcResults.Add('nonzero_exit') }
+              else {
+                try {
+                  $reply=Get-Content $out -Raw | ConvertFrom-Json -ErrorAction Stop
+                  if ($reply.ipv4_addr -and $reply.ipv4_addr -notmatch '^0\.0\.0\.0(?:/|$)') { $null=$rpcResults.Add('ipv4_reported') }
+                  else { $null=$rpcResults.Add('no_ipv4_reported') }
+                } catch { $null=$rpcResults.Add('invalid_json') }
+              }
+            } catch { $null=$rpcResults.Add('failed_to_launch') }
+            finally { Remove-Item $out,$err -ErrorAction SilentlyContinue }
+          }
+        }
+      }
+      $adapter = Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceDescription -match 'EasyTier|LANORA|Wintun' }
+      if ($adapter) {
+        $deviceSeen=$true
+        foreach ($item in $adapter) {
+          $addresses=Get-NetIPAddress -InterfaceIndex $item.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+          if ($addresses | Where-Object { $_.IPAddress -notmatch '^169\.254\.' }) { $adapterIpv4=$true }
+        }
+      }
+      @{ childSeen=$processSeen; relayTcpEstablished=$relayTcp; localRpcListenerSeen=$rpcListener; rpcResults=@($rpcResults);
+        wTunAdapterSeen=$deviceSeen; wTunIpv4Seen=$adapterIpv4 } |
+        ConvertTo-Json -Compress | Set-Content (Join-Path $Root 'observed.json')
+      Start-Sleep -Seconds 2
+    }
+  }
   & node (Join-Path $root 'native-windows-ip.cjs')
   $browserCode = $LASTEXITCODE
   if (Test-Path $env:LANORA_QA_NATIVE_RESULT) {
@@ -97,8 +154,14 @@ try {
       Write-Host 'Actual Windows IPv4 adapter confirmed the same virtual IP shown by the app.'
     }
   }
+  $summary = Join-Path $root 'observed.json'
+  if (Test-Path $summary) { Write-Host "Redacted native observer: $(Get-Content $summary -Raw)" }
   if ($browserCode -ne 0) { throw 'Installed LANORA network smoke failed; see redacted stage evidence.' }
 } finally {
+  if ($observation) {
+    Stop-Job $observation -ErrorAction SilentlyContinue
+    Remove-Job $observation -Force -ErrorAction SilentlyContinue
+  }
   if ($desktop -and !$desktop.HasExited) {
     if (!$desktop.CloseMainWindow() -or !$desktop.WaitForExit(10000)) { Stop-Process -Id $desktop.Id -ErrorAction SilentlyContinue }
   }
