@@ -7,13 +7,18 @@ Write-Host "Runner token privileges: Administrator=$elevated. Test starts the in
 $root = Join-Path $env:RUNNER_TEMP 'LANORA-Native-QA'
 New-Item $root -ItemType Directory -Force | Out-Null
 $setup = Join-Path $root 'LANORA-Setup.exe'
-$expected = '8f21ece56d7ceb219b7a5157554b217261daf9e66dde902efe57fb103428cf98'
-$installerUrl = 'https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe'
-& curl.exe --fail --location --retry 3 "$installerUrl" -o "$setup"
-if ($LASTEXITCODE -ne 0 -or (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-  throw 'Published installer SHA-256 mismatch or download failed'
+if ($env:LANORA_QA_INSTALLER) {
+  $setup=(Resolve-Path $env:LANORA_QA_INSTALLER).Path
+  Write-Host "Candidate native installer SHA-256: $((Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant())"
+} else {
+  $expected = '8f21ece56d7ceb219b7a5157554b217261daf9e66dde902efe57fb103428cf98'
+  $installerUrl = 'https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe'
+  & curl.exe --fail --location --retry 3 "$installerUrl" -o "$setup"
+  if ($LASTEXITCODE -ne 0 -or (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+    throw 'Published installer SHA-256 mismatch or download failed'
+  }
+  Write-Host "Exact published installer SHA-256: $expected"
 }
-Write-Host "Exact published installer SHA-256: $expected"
 $destination = Join-Path $root 'Installed'
 $install = Start-Process $setup -ArgumentList '/S', "/D=$destination" -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw 'Windows installer returned failure' }
@@ -53,6 +58,8 @@ $env:LANORA_ALLOWED_ORIGINS = 'tauri://localhost,http://tauri.localhost,https://
 $env:LANORA_QA_CDP = 'http://127.0.0.1:18467'
 $env:LANORA_QA_API = 'http://127.0.0.1:18468'
 $env:LANORA_QA_NATIVE_RESULT = Join-Path $root 'native-result.json'
+$env:LANORA_QA_READY_MARKER = Join-Path $root 'entered-network'
+$env:LANORA_QA_RESULT_LABEL = if($env:LANORA_QA_INSTALLER){'Rebuilt candidate'}else{'Exact published'}
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=18467 --no-proxy-server'
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'WebView'
 $relaySecret = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
@@ -62,6 +69,7 @@ $relay = $null
 $api = $null
 $desktop = $null
 $observation = $null
+$companionJob = $null
 function Invoke-InstalledCoreProbe([string]$Label, [string]$Cwd, [int]$Port, $Network, [switch]$ExplicitRpc) {
   $cfg = Join-Path $root "synthetic-core-$Port.toml"
   if ($Network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
@@ -179,6 +187,44 @@ try {
   if (!$relayUp) { throw 'Disposable EasyTier relay never opened its loopback TCP port' }
   Write-Host 'Disposable alpha.3-compatible passwordless API and EasyTier TCP relay are listening on loopback.'
   $desktop = Start-Process $appPath.FullName -PassThru
+  if ($env:LANORA_QA_INSTALLER) {
+    # Use a second approved fixture member, never a production identity.
+    $body = @{ username='QA Companion'; deviceId=[guid]::NewGuid().ToString('N') } | ConvertTo-Json -Compress
+    $join = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/network/join" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5
+    $network=$join.network
+    if ($network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
+        $network.networkSecret -notmatch '^[0-9a-f]{64}$' -or
+        $network.peerUrl -ne 'tcp://127.0.0.1:18469') { throw 'Candidate companion fixture received invalid network identity' }
+    $companionConfig = Join-Path $root 'companion.toml'
+    @"
+instance_name = "qa-companion"
+ipv4 = "10.126.126.253/24"
+stun_servers = []
+stun_servers_v6 = []
+listeners = []
+
+[[peer]]
+uri = "tcp://127.0.0.1:18469"
+
+[network_identity]
+network_name = "$($network.networkName)"
+network_secret = "$($network.networkSecret)"
+
+[flags]
+enable_encryption = true
+no_tun = true
+"@ | Set-Content -Path $companionConfig -Encoding utf8NoBOM
+    $companionJob = Start-Job -ArgumentList $core.FullName,$companionConfig,$env:LANORA_QA_READY_MARKER,$root -ScriptBlock {
+      param($Core,$Config,$Marker,$Root)
+      $until=[DateTime]::UtcNow.AddSeconds(35)
+      while (!(Test-Path $Marker) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 400 }
+      if (!(Test-Path $Marker)) { return }
+      Start-Sleep -Seconds 42
+      $proc=Start-Process $Core -ArgumentList @('--config-file',$Config,'--disable-env-parsing','--rpc-portal','127.0.0.1:18473') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $Root 'companion.stdout') -RedirectStandardError (Join-Path $Root 'companion.stderr')
+      Set-Content (Join-Path $Root 'companion.pid') $proc.Id
+      $null=$proc.WaitForExit(35000)
+    }
+  }
   $observation = Start-Job -ArgumentList $desktop.Id, $cli.FullName, $root -ScriptBlock {
     param([int]$DesktopId,[string]$Cli,[string]$Root)
     $processSeen=$false; $relayTcp=$false; $rpcListener=$false; $deviceSeen=$false; $adapterIpv4=$false
@@ -261,6 +307,13 @@ try {
     throw 'Installed LANORA network smoke failed; see redacted stage evidence.'
   }
 } finally {
+  if ($companionJob) {
+    Stop-Job $companionJob -ErrorAction SilentlyContinue
+    Remove-Job $companionJob -Force -ErrorAction SilentlyContinue
+    $companionPid=Join-Path $root 'companion.pid'
+    if (Test-Path $companionPid) { Stop-Process -Id ([int](Get-Content $companionPid)) -ErrorAction SilentlyContinue }
+    Remove-Item $companionConfig,(Join-Path $root 'companion.stdout'),(Join-Path $root 'companion.stderr') -ErrorAction SilentlyContinue
+  }
   if ($observation) {
     Stop-Job $observation -ErrorAction SilentlyContinue
     Remove-Job $observation -Force -ErrorAction SilentlyContinue

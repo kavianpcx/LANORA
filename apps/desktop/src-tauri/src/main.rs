@@ -146,10 +146,11 @@ async fn engine_start(
     // EasyTier installation on its default 15888 port.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let portal = format!("127.0.0.1:{port}");
     let config = data_dir.join(format!("network-{}-{}.toml", std::process::id(), port));
     let quote = |s: &str| serde_json::to_string(s).unwrap();
     // DHCP is assigned by EasyTier. No exit node or default route is configured.
-    let contents = format!("instance_name = \"lanora-room\"\ndhcp = true\nstun_servers = []\nstun_servers_v6 = []\nrpc_portal = \"127.0.0.1:{port}\"\nlisteners = []\nexit_nodes = []\n\n[[peer]]\nuri = {}\n\n[network_identity]\nnetwork_name = {}\nnetwork_secret = {}\n\n[flags]\nenable_encryption = true\nenable_exit_node = false\n", quote(&cfg.peer_url), quote(&cfg.network_name), quote(&cfg.network_secret));
+    let contents = format!("instance_name = \"lanora-room\"\ndhcp = true\nstun_servers = []\nstun_servers_v6 = []\nlisteners = []\nexit_nodes = []\n\n[[peer]]\nuri = {}\n\n[network_identity]\nnetwork_name = {}\nnetwork_secret = {}\n\n[flags]\nenable_encryption = true\nenable_exit_node = false\n", quote(&cfg.peer_url), quote(&cfg.network_name), quote(&cfg.network_secret));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -183,6 +184,9 @@ async fn engine_start(
         .arg("--config-file")
         .arg(&config)
         .arg("--disable-env-parsing")
+        // EasyTier owns this listener at process level, not in the network TOML.
+        .arg("--rpc-portal")
+        .arg(&portal)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

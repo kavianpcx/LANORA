@@ -18,7 +18,7 @@ let stage = 'native WebView2 launch';
   }
   if (!page) throw Error('LANORA WebView2 target not found');
   await expect.poll(()=>page.evaluate(()=>typeof window.__TAURI_INTERNALS__?.invoke)).toBe('function');
-  console.log('Exact installed LANORA native WebView2 opened with real Tauri IPC.');
+  console.log(process.env.LANORA_QA_RESULT_LABEL+' installed LANORA native WebView2 opened with real Tauri IPC.');
   stage = 'native launcher and passwordless authentication';
   const onboarding=page.getByRole('button',{name:'Continue',exact:true});
   const connect=page.getByRole('button',{name:'Connect to network',exact:true});
@@ -37,6 +37,8 @@ let stage = 'native WebView2 launch';
   await expect(page.locator('.app-my-ip-copy')).toBeVisible({timeout:15000});
   if (await page.getByRole('dialog',{name:'Server Password'}).isVisible()) throw Error('Unexpected password prompt');
   console.log('Installed UI submitted server URL and entered the server network without a password.');
+  await fs.writeFile(process.env.LANORA_QA_READY_MARKER, 'ready');
+  const roomEnteredAt = Date.now();
   stage = 'real EasyTier virtual IP';
   const nativeStatus=()=>page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
   // Let the application do normal status checking. Repeated direct polling of
@@ -46,7 +48,7 @@ let stage = 'native WebView2 launch';
   if (!proof?.running || proof.state!=='tunnel_ready' || !proof.virtualIp) throw Error('Native result not ready');
   await expect(page.locator('.app-my-ip-copy strong')).toHaveText(proof.virtualIp,{timeout:10000});
   await fs.writeFile(process.env.LANORA_QA_NATIVE_RESULT,JSON.stringify({ip:proof.virtualIp}));
-  console.log('Real EasyTier reported a virtual IP and the installed LANORA UI showed the same address.');
+  console.log('Real EasyTier reported a virtual IP and the installed LANORA UI showed the same address '+Math.round((Date.now()-roomEnteredAt)/1000)+' seconds after network entry.');
 })().catch(async()=>{
   let status='unavailable';
   try {

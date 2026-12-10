@@ -1,0 +1,58 @@
+name: LANORA native Windows RPC candidate
+on:
+  push:
+    branches:
+      - test/lanora-native-windows-ip-20261210
+permissions:
+  contents: read
+jobs:
+  rebuilt-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: server-v0.3.0-1
+          path: qa-server
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Prepare exact published bundled EasyTier
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip'
+          curl.exe --fail --location --retry 3 $uri -o easytier.zip
+          $actual = (Get-FileHash easytier.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84') { throw 'EasyTier archive failed SHA-256 verification' }
+          Expand-Archive easytier.zip -DestinationPath easytier-extracted
+          $dest = 'apps/desktop/src-tauri/resources/easytier'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Get-ChildItem easytier-extracted -File -Recurse | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
+          if (!(Test-Path "$dest/easytier-core.exe") -or !(Test-Path "$dest/easytier-cli.exe")) { throw 'EasyTier executables are missing' }
+      - name: Build unsigned candidate NSIS installer
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          VITE_LANORA_UPDATES_ENABLED: 'false'
+        run: |
+          rustup default stable
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Locked npm install failed' }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+          npm run tauri build -- --bundles nsis
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate installer build failed' }
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -File | Select-Object -First 1
+          if (!$exe) { throw 'Candidate installer missing' }
+          "LANORA_QA_INSTALLER=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Connect from rebuilt installed desktop
+        shell: pwsh
+        run: ./tests/native-windows-ip.ps1
