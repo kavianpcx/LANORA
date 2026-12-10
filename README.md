@@ -19,46 +19,29 @@ LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-su
 
 *Real Linux screenshot captured in a desktop CI smoke test. The Windows interface and details in newer alpha builds may differ.*
 
-## Quick setup for the server owner
+## Start the LANORA server
 
-On the Linux VPS, copy these two commands in order:
+On your Linux VPS, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps), then run these two commands in order:
 
-**1. Download LANORA:**
+**1. Download (first time only)**
 
 ```bash
 git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
 ```
 
-**2. Run setup:**
+**2. Start the server**
 
 ```bash
 bash LANORA/scripts/setup-server.sh
 ```
 
-Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, or type the public IP shown in your VPS panel. A DNS hostname pointing at the VPS also works.
+On first run, press **Enter** to accept the suggested public IP. If none appears, enter the public IP from your VPS panel without `https://`.
 
-**Before you run it:** Install [Docker Engine, Compose and Buildx](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. On Ubuntu 26.04, the distro packages are `docker.io`, `docker-compose-v2`, and `docker-buildx`. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP**. Keep **8080** private.
+When asked `Require a password for players? [Y/n]`, press **Enter** to require one and enter it twice, or type `n` to skip it. Without a password, anyone who can reach the server can request to join.
 
-If Lanowatch or another service already uses **80/443** on this IP, stop here rather than starting a second Caddy. The stock setups cannot both claim those ports. Use a separate VPS or have your administrator configure one reverse proxy for both apps.
+Paste the `https://…` address printed at the end into LANORA and click **Connect**.
 
-1. Accept the detected public IPv4 or type your address, without `https://` or a path. Copy the HTTPS address printed after setup into the desktop client.
-2. Keep the default **Yes** for player-password protection. Enter a password of at least 12 characters twice; it isn't displayed. Share it privately, not the contents of `.env`.
-3. Check the URL printed by the script from a different network. Replace the example hostname in this command with yours:
-
-   ```bash
-   curl -fsS https://games.example.com/api/v1/health
-   ```
-
-4. Once HTTPS works, paste **`https://games.example.com`** (your own domain, without `/api/v1/health`) into LANORA and click **Connect**. Enter the player password when asked.
-
-If HTTPS doesn't work, check the services from the LANORA directory on the VPS:
-
-```bash
-bash scripts/server.sh status
-bash scripts/server.sh doctor
-```
-
-These commands check the local stack; a successful HTTPS check from elsewhere still does not prove that the relay works. For that, connect two players from different networks and test joining a game by the host's **virtual IP**. If the stack was already installed, enter the existing LANORA directory instead of cloning again. For password changes, updates and troubleshooting, see the [VPS guide](docs/SELF_HOSTING.md).
+[↻ Update the server](docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
 
 ## Download and connect as a player
 
