@@ -30,7 +30,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $repo=$env:GITHUB_REPOSITORY
           $runId='48605074570'
-          $stageHead='undefined'
+          $stageHead='2e3caa273e37873df3d94f5d1ce2641a2c64cb3b'
           git diff --exit-code '549be4e388b6c13c7e3f4dd878b4f7eb5bf1e616' HEAD -- apps/desktop services/api
           if($LASTEXITCODE -ne 0){throw 'Acceptance source differs from staged product source'}
           $success=$false
