@@ -47,7 +47,7 @@ For local development on the same computer, the API can be reached at `http://lo
 
 ## Run your own server with Docker Compose
 
-**Before you paste:** Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
+**Before you paste:** Install [Docker Engine, Compose and Buildx](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. On Ubuntu 26.04, the distro packages are `docker.io`, `docker-compose-v2`, and `docker-buildx`. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
 
 LANORA's Docker Caddy uses ports 80 and 443. If another proxy already uses those ports (for example, Caddy for Lanowatch), **don't run both default setups on that IP**. Co-hosting needs one proxy with separate hostnames and private routes.
 
