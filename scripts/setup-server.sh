@@ -4,6 +4,23 @@ cd "$(dirname "$0")/.."
 if [[ ! -f docker-compose.yml || ! -f .env.example ]]; then echo 'Run this from a LANORA checkout.' >&2; exit 1; fi
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then echo 'Install Docker Engine and the Docker Compose plugin first: https://docs.docker.com/engine/install/' >&2; exit 1; fi
 if ! command -v openssl >/dev/null; then echo 'Install openssl first.' >&2; exit 1; fi
+if [[ $# -gt 1 || (${1:-} != '' && ${1:-} != --local-images) ]]; then
+  echo 'Usage: bash scripts/setup-server.sh [--local-images]' >&2
+  exit 1
+fi
+use_local_images=0
+if [[ ${1:-} == --local-images ]]; then
+  use_local_images=1
+  for component in api caddy; do
+    [[ -s ".lanora-local-images/$component/Dockerfile" ]] ||
+      { echo 'Run bash scripts/prepare-local-images.sh first.' >&2; exit 1; }
+  done
+fi
+configure_local_images() {
+  if ((use_local_images)) && ! grep -q '^LANORA_API_BUILD_CONTEXT=' .env; then
+    printf '\nLANORA_API_BUILD_CONTEXT=.lanora-local-images/api\nLANORA_API_DOCKERFILE=Dockerfile\nLANORA_CADDY_BUILD_CONTEXT=.lanora-local-images/caddy\nLANORA_CADDY_DOCKERFILE=Dockerfile\n' >> .env
+  fi
+}
 verify_ip_https() {
   printf '%s\n' 'Waiting for the trusted HTTPS certificate and the LANORA API…'
   local ready=0 attempt
@@ -23,6 +40,7 @@ verify_ip_https() {
 }
 if [[ -e .env ]]; then
   chmod 600 .env
+  configure_local_images
   echo 'Existing .env found. Keeping its settings and starting the current services.'
   docker compose config --quiet >/dev/null
   docker compose up -d --build
@@ -118,6 +136,7 @@ sed -e "s/^LANORA_PUBLIC_HOST=.*/LANORA_PUBLIC_HOST=$host/" \
     .env.example > .env
 if ((ip_https)); then printf '\nLANORA_CADDY_CONFIG=Caddyfile.ip\n' >> .env; fi
 unset admin_secret relay_secret
+configure_local_images
 if ! docker compose config --quiet >/dev/null 2>&1; then echo 'Compose configuration failed. Check .env.' >&2; exit 1; fi
 docker compose up -d --build
 if [[ "$require_player_password" == 1 ]]; then

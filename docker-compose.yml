@@ -1,8 +1,8 @@
 services:
   api:
     build:
-      context: .
-      dockerfile: deploy/docker/api.Dockerfile
+      context: ${LANORA_API_BUILD_CONTEXT:-.}
+      dockerfile: ${LANORA_API_DOCKERFILE:-deploy/docker/api.Dockerfile}
     restart: unless-stopped
     environment:
       LANORA_LISTEN_ADDR: ${LANORA_LISTEN_ADDR:-:8080}
@@ -31,8 +31,8 @@ services:
     networks: [private]
   caddy:
     build:
-      context: .
-      dockerfile: deploy/docker/caddy.Dockerfile
+      context: ${LANORA_CADDY_BUILD_CONTEXT:-.}
+      dockerfile: ${LANORA_CADDY_DOCKERFILE:-deploy/docker/caddy.Dockerfile}
     command: ["caddy", "run", "--config", "/etc/caddy/${LANORA_CADDY_CONFIG:-Caddyfile}", "--adapter", "caddyfile"]
     restart: unless-stopped
     environment:

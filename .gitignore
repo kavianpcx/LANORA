@@ -15,3 +15,6 @@ apps/desktop/src-tauri/binaries/
 **/.test-build/
 **/__pycache__/
 lanora-api-test
+
+.lanora-local-images/
+.lanora-images-stage.*/
