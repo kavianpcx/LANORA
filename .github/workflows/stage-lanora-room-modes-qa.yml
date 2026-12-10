@@ -1,0 +1,102 @@
+name: Stage LANORA Direct and Shared preview
+on:
+  push:
+    branches:
+      - qa/lanora-room-modes-native
+    paths:
+      - .github/workflows/stage-lanora-room-modes-qa.yml
+permissions:
+  contents: read
+jobs:
+  rebuilt-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 549be4e388b6c13c7e3f4dd878b4f7eb5bf1e616
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Prepare exact published bundled EasyTier
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-windows-x86_64-v2.6.4.zip'
+          curl.exe --fail --location --retry 3 $uri -o easytier.zip
+          $actual = (Get-FileHash easytier.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne '27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84') { throw 'EasyTier archive failed SHA-256 verification' }
+          Expand-Archive easytier.zip -DestinationPath easytier-extracted
+          $dest = 'apps/desktop/src-tauri/resources/easytier'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Get-ChildItem easytier-extracted -File -Recurse | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Force }
+          if (!(Test-Path "$dest/easytier-core.exe") -or !(Test-Path "$dest/easytier-cli.exe")) { throw 'EasyTier executables are missing' }
+      - name: Build unsigned candidate NSIS installer
+        working-directory: apps/desktop
+        shell: pwsh
+        env:
+          VITE_LANORA_UPDATES_ENABLED: 'false'
+        run: |
+          rustup default stable
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'Locked npm install failed' }
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed' }
+          npm run tauri build -- --bundles nsis
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate installer build failed' }
+          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -File | Select-Object -First 1
+          if (!$exe) { throw 'Candidate installer missing' }
+          "LANORA_QA_INSTALLER=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Package exact preview installer and checksum without publishing
+        shell: pwsh
+        run: |
+          New-Item qa-dist -ItemType Directory -Force | Out-Null
+          $out='qa-dist/LANORA-room-modes-preview-x64.exe'
+          Copy-Item $env:LANORA_QA_INSTALLER $out
+          $hash=(Get-FileHash $out -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  LANORA-room-modes-preview-x64.exe" | Set-Content -Encoding ascii 'qa-dist/SHA256SUMS.txt'
+          Write-Host "Candidate installer SHA256: $hash"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-room-modes-windows-preview
+          path: qa-dist/
+          if-no-files-found: error
+  linux-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 549be4e388b6c13c7e3f4dd878b4f7eb5bf1e616
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify setup and test room permissions
+        run: |
+          set -euo pipefail
+          bash -n scripts/setup-server.sh
+          python3 tests/setup_server_test.py
+          python3 tests/server_commands_test.py
+          cd services/api
+          go vet ./...
+          go test -mod=readonly -race ./...
+      - name: Build exact Linux preview binary and verify recovered SHA256
+        run: |
+          set -euo pipefail
+          mkdir qa-dist
+          cd services/api
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ../../qa-dist/lanora-api-linux-amd64 ./cmd/lanora-api
+          cd ../../qa-dist
+          sha256sum lanora-api-linux-amd64 | tee SHA256SUMS.txt
+          echo '5876fdc848bc49a91812714e6f87cf5d6a6a809a9f31d8c88188425fff19f765  lanora-api-linux-amd64' | sha256sum --strict -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-room-modes-linux-preview
+          path: qa-dist/
+          if-no-files-found: error
