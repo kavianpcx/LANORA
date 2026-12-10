@@ -65,9 +65,9 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-Setup shows the IPv4 address Linux would use for an outgoing connection, when available. It is only a DNS hint. If it is private, missing, or differs from your hosting panel, use the public IP shown by your provider for DNS. Always enter the **hostname**, not the IP, at the prompt. The supported setup needs a hostname for trusted HTTPS; it does not set up a trusted certificate for a bare IP.
+Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, or type the public IP shown in your VPS panel. A DNS hostname pointing at the VPS also works.
 
-1. Enter your hostname without `https://`. Keep **Yes** when asked whether to require a player password, then enter a password (16 characters or more recommended) twice. Leave `.env` on the server; it's not for players.
+1. Accept the detected public IP or enter your address without `https://`. Keep **Yes** when asked whether to require a player password, then enter a password (16 characters or more recommended) twice. Leave `.env` on the server; it's not for players.
 2. **Copy the HTTPS address printed at the end** into LANORA and choose **Connect to server**. Use that address in the app, not a local address or the game host's virtual IP.
 3. **Check from outside the VPS.** Replace the example hostname with yours:
 
