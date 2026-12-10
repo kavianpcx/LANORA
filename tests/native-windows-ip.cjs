@@ -19,7 +19,7 @@ let stage = 'native WebView2 launch';
   if (!page) throw Error('LANORA WebView2 target not found');
   await expect.poll(()=>page.evaluate(()=>typeof window.__TAURI_INTERNALS__?.invoke)).toBe('function');
   console.log('Exact installed LANORA native WebView2 opened with real Tauri IPC.');
-  stage = 'native launcher and Direct authentication';
+  stage = 'native launcher and passwordless authentication';
   const onboarding=page.getByRole('button',{name:'Continue',exact:true});
   const connect=page.getByRole('button',{name:'Connect to network',exact:true});
   await expect.poll(async()=>await onboarding.isVisible() || await connect.isVisible(),{timeout:15000}).toBe(true);
@@ -36,7 +36,7 @@ let stage = 'native WebView2 launch';
   // until the engine is ready; read only its DOM visibility, not its role tree.
   await expect(page.locator('.app-my-ip-copy')).toBeVisible({timeout:15000});
   if (await page.getByRole('dialog',{name:'Server Password'}).isVisible()) throw Error('Unexpected password prompt');
-  console.log('Installed UI submitted server URL and entered the Direct room without a password.');
+  console.log('Installed UI submitted server URL and entered the server network without a password.');
   stage = 'real EasyTier virtual IP';
   const nativeStatus=()=>page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
   await expect.poll(async()=>{

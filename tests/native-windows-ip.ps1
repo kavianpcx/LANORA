@@ -41,7 +41,10 @@ try {
 
 $env:LANORA_LISTEN_ADDR = '127.0.0.1:18468'
 $env:LANORA_DB_PATH = Join-Path $root 'qa.sqlite'
-$env:LANORA_ROOM_MODE = 'direct'
+# The tagged source implements the original alpha.3 passwordless API. Only
+# this fresh local fixture is changed, using a random single-run admin token.
+$env:LANORA_ADMIN_TOKEN = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+$env:LANORA_SHARED_NETWORK_CODE = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
 $env:LANORA_RELAY_PEER_URL = 'tcp://127.0.0.1:18469'
 $env:LANORA_ALLOWED_ORIGINS = 'tauri://localhost,http://tauri.localhost,https://tauri.localhost'
 $env:LANORA_QA_CDP = 'http://127.0.0.1:18467'
@@ -58,16 +61,21 @@ $desktop = $null
 try {
   $relay = Start-Process $core.FullName -ArgumentList $relayArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'relay.stdout') -RedirectStandardError (Join-Path $root 'relay.stderr')
   $api = Start-Process $serverExe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'api.stdout') -RedirectStandardError (Join-Path $root 'api.stderr')
-  $mode = $null
+  $healthy = $false
   for ($i=0; $i -lt 30; $i++) {
     try {
-      $mode = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/connection-info" -TimeoutSec 2
-      if ($mode.roomMode -eq 'direct' -and $mode.playerAuth -eq 'passwordless') { break }
+      $health = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/health" -TimeoutSec 2
+      if ($health.status -eq 'ok' -and $health.service -eq 'lanora-api') { $healthy = $true; break }
     } catch {}
     if ($relay.HasExited -or $api.HasExited) { throw 'Disposable local API or relay process failed before desktop launch' }
     Start-Sleep -Milliseconds 300
   }
-  if ($mode.roomMode -ne 'direct' -or $mode.playerAuth -ne 'passwordless') { throw 'Direct API fixture unavailable' }
+  if (!$healthy) { throw 'Released API fixture failed its health check' }
+  $headers = @{ Authorization = "Bearer $env:LANORA_ADMIN_TOKEN" }
+  $null = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/admin/player-auth" -Headers $headers `
+      -Method Patch -ContentType 'application/json' -Body '{"playerAuth":"passwordless"}' -TimeoutSec 3
+  $mode = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/connection-info" -TimeoutSec 3
+  if ($mode.playerAuth -ne 'passwordless') { throw 'Released API fixture did not select passwordless' }
   $relayUp = $false
   for ($i=0; $i -lt 20; $i++) {
     $tcp = [Net.Sockets.TcpClient]::new()
@@ -77,7 +85,7 @@ try {
     Start-Sleep -Milliseconds 300
   }
   if (!$relayUp) { throw 'Disposable EasyTier relay never opened its loopback TCP port' }
-  Write-Host 'Disposable Direct API and EasyTier TCP relay are listening on loopback.'
+  Write-Host 'Disposable alpha.3-compatible passwordless API and EasyTier TCP relay are listening on loopback.'
   $desktop = Start-Process $appPath.FullName -PassThru
   & node (Join-Path $root 'native-windows-ip.cjs')
   $browserCode = $LASTEXITCODE
