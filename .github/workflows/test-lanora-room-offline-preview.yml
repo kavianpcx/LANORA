@@ -1,0 +1,91 @@
+name: LANORA room-mode offline Linux preview QA
+on:
+  push:
+    branches: [qa/lanora-room-modes-native]
+    paths: [.github/workflows/test-lanora-room-offline-preview.yml]
+permissions:
+  contents: read
+jobs:
+  offline-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE: 549be4e388b6c13c7e3f4dd878b4f7eb5bf1e616
+      API_SHA: 5876fdc848bc49a91812714e6f87cf5d6a6a809a9f31d8c88188425fff19f765
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Validate loader and build exact static candidate API
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$CANDIDATE" HEAD -- services/api deploy/docker docker-compose.yml
+          python3 tests/offline_test_images_test.py
+          mkdir -p preview-build/out/data preview-bundle
+          (
+            cd services/api
+            CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags='-s -w' -o ../../preview-build/out/lanora-api ./cmd/lanora-api
+          )
+          printf '%s  preview-build/out/lanora-api\n' "$API_SHA" | sha256sum --strict -c -
+          cat > preview-build/Dockerfile <<'EOF'
+          FROM gcr.io/distroless/static-debian12:nonroot
+          COPY out/lanora-api /lanora-api
+          COPY --chown=65532:65532 out/data /data
+          USER nonroot:nonroot
+          EXPOSE 8080
+          ENTRYPOINT ["/lanora-api"]
+          EOF
+      - name: Save and verify exact revision-scoped API, relay and Caddy images
+        run: |
+          set -euo pipefail
+          api=lanora-offline-api:$CANDIDATE
+          relay=lanora-offline-relay:$CANDIDATE
+          proxy=lanora-offline-proxy:$CANDIDATE
+          relay_upstream='ghcr.io/easytier/easytier:v2.6.4@sha256:91d6732ea5ff71542fdb99333d2ee7b168e973443114db84db061e452427d91e'
+          docker build --platform linux/amd64 -t "$api" preview-build
+          docker build --platform linux/amd64 -f deploy/docker/caddy.Dockerfile -t "$proxy" .
+          docker pull --platform linux/amd64 "$relay_upstream"
+          docker tag "$relay_upstream" "$relay"
+          docker save --platform linux/amd64 -o preview-bundle/lanora-room-modes-oci.tar "$api" "$relay" "$proxy"
+          (cd preview-bundle && sha256sum lanora-room-modes-oci.tar | tee SHA256SUMS.txt)
+          pin="$(cut -d' ' -f1 preview-bundle/SHA256SUMS.txt)"
+          docker image rm "$api" "$relay" "$proxy"
+          python3 scripts/load-offline-test-images.py preview-bundle/lanora-room-modes-oci.tar "$pin" "$CANDIDATE" > offline-preview.yml
+      - name: Start exact read-only-test bundle with isolated local HTTPS and both modes
+        run: |
+          set -euo pipefail
+          cat > qa-bind.yml <<'EOF'
+          services:
+            caddy:
+              ports: !override ["127.0.0.1:18443:443"]
+            easytier:
+              ports: !reset []
+          EOF
+          export LANORA_PUBLIC_HOST=localhost
+          export LANORA_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export LANORA_RELAY_SECRET="$(openssl rand -hex 32)"
+          export LANORA_RELAY_PEER_URL=tcp://127.0.0.1:11010
+          compose=(docker compose -p lanora-offline-fixture -f docker-compose.yml -f offline-preview.yml -f qa-bind.yml)
+          trap '"${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
+          for mode in direct shared; do
+            export LANORA_ROOM_MODE="$mode"
+            "${compose[@]}" config --quiet
+            "${compose[@]}" up -d --no-build --pull never
+            for i in $(seq 1 50); do
+              if "${compose[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > fixture-ca.pem 2>/dev/null && \
+                 curl --cacert fixture-ca.pem --resolve localhost:18443:127.0.0.1 -fsS https://localhost:18443/api/v1/connection-info > fixture-mode.json 2>/dev/null &&
+                 jq -e --arg mode "$mode" '.roomMode == $mode' fixture-mode.json >/dev/null; then break; fi
+              sleep 1
+            done
+            jq -e --arg mode "$mode" '.roomMode == $mode' fixture-mode.json >/dev/null
+            echo "Verified exact offline stack and trusted local-TLS discovery: $mode"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lanora-room-modes-offline-preview
+          path: preview-bundle/
+          if-no-files-found: error
