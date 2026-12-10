@@ -47,7 +47,7 @@ For local development on the same computer, the API can be reached at `http://lo
 
 ## Run your own server with Docker Compose
 
-**Before you paste:** Point a hostname such as `games.example.com` at the VPS. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git and OpenSSL. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
+**Before you paste:** Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
 
 LANORA's Docker Caddy uses ports 80 and 443. If another proxy already uses those ports (for example, Caddy for Lanowatch), **don't run both default setups on that IP**. Co-hosting needs one proxy with separate hostnames and private routes.
 
@@ -69,7 +69,7 @@ Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, 
 
 1. Accept the detected public IP or enter your address without `https://`. Keep **Yes** when asked whether to require a player password, then enter a password (16 characters or more recommended) twice. Leave `.env` on the server; it's not for players.
 2. **Copy the HTTPS address printed at the end** into LANORA and choose **Connect to server**. Use that address in the app, not a local address or the game host's virtual IP.
-3. **Check from outside the VPS.** Replace the example hostname with yours:
+3. **Check from outside the VPS.** Replace the example address with your public IP or hostname:
 
    ~~~sh
    curl --fail https://games.example.com/api/v1/health
