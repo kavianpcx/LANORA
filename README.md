@@ -21,11 +21,21 @@ LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-su
 
 ## Quick setup for the server owner
 
-Once the prerequisites below are ready, paste this **one line** into your Linux VPS terminal:
+On the Linux VPS, copy these two commands in order:
+
+**1. Download LANORA:**
 
 ```bash
-git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git && cd LANORA && bash scripts/setup-server.sh
+git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
 ```
+
+**2. Run setup:**
+
+```bash
+bash LANORA/scripts/setup-server.sh
+```
+
+Setup shows the IPv4 address Linux would use for an outgoing connection, when available. It is only a DNS hint. If it is private, missing, or differs from your hosting panel, use the public IP shown by your provider for DNS. Always enter the **hostname**, not the IP, at the prompt. The supported setup needs a hostname for trusted HTTPS; it does not set up a trusted certificate for a bare IP.
 
 **Before you run it:** Point your domain (for example, `games.example.com`) at the VPS public IP. Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Run as a user who can run `docker info`; if you're already logged in as root, don't add `sudo`. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP** in both the VPS and provider firewalls. **443/UDP** is optional for HTTP/3; don't expose the internal API port **8080**.
 
