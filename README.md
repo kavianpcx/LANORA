@@ -3,6 +3,8 @@
 
 # LANORA
 
+Development candidate: 0.3.0-alpha.4. The published downloads below remain on 0.3.0-alpha.3 until verification is complete.
+
 **Connect to your private game network, copy the host’s virtual IP, and play.**
 
 LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-supported games over the internet. One person runs the server on a Linux VPS. Players install the desktop app, enter the server address, and provide a password only when the server owner requires one. There is no account and no website.

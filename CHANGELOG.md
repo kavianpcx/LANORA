@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0-alpha.4 (candidate)
+
+- Bind the bundled EasyTier control listener to the same loopback address selected by LANORA.
+
 ## 0.3.0-alpha.3 — Windows updater installation — 2026-12-07
 
 - Keep passive Windows updates from opening an installer language prompt. English and Farsi resources and the in-app language preference remain available.
