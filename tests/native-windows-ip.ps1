@@ -62,7 +62,7 @@ $relay = $null
 $api = $null
 $desktop = $null
 $observation = $null
-function Invoke-InstalledCoreProbe([string]$Label, [string]$Cwd, [int]$Port, $Network) {
+function Invoke-InstalledCoreProbe([string]$Label, [string]$Cwd, [int]$Port, $Network, [switch]$ExplicitRpc) {
   $cfg = Join-Path $root "synthetic-core-$Port.toml"
   if ($Network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
       $Network.networkSecret -notmatch '^[0-9a-f]{64}$' -or
@@ -98,17 +98,37 @@ enable_exit_node = false
     $psi.RedirectStandardError = $true
     $psi.RedirectStandardInput = $true
     foreach ($arg in @('--config-file',$cfg,'--disable-env-parsing')) { $psi.ArgumentList.Add($arg) }
+    if ($ExplicitRpc) { $psi.ArgumentList.Add('--rpc-portal'); $psi.ArgumentList.Add("127.0.0.1:$Port") }
     $probe = [Diagnostics.Process]::Start($psi)
     $probe.StandardInput.Close()
     $stdoutTask = $probe.StandardOutput.ReadToEndAsync()
     $stderrTask = $probe.StandardError.ReadToEndAsync()
-    $rpcUp=$false; $relayConnected=$false
+    $rpcUp=$false; $relayConnected=$false; $wildcardDefault=$false
     $deadline=[DateTime]::UtcNow.AddSeconds(12)
     while (!$probe.HasExited -and [DateTime]::UtcNow -lt $deadline) {
       $cons = @(Get-NetTCPConnection -OwningProcess $probe.Id -ErrorAction SilentlyContinue)
-      $rpcUp = $rpcUp -or [bool]($cons | Where-Object { $_.LocalPort -eq $Port -and $_.State -eq 'Listen' })
+      $rpcUp = $rpcUp -or [bool]($cons | Where-Object { $_.LocalPort -eq $Port -and $_.LocalAddress -eq '127.0.0.1' -and $_.State -eq 'Listen' })
+      $wildcardDefault = $wildcardDefault -or [bool]($cons | Where-Object { $_.LocalPort -ge 15888 -and $_.LocalPort -le 15900 -and $_.LocalAddress -in @('0.0.0.0','::') -and $_.State -eq 'Listen' })
       $relayConnected = $relayConnected -or [bool]($cons | Where-Object { $_.RemotePort -eq 18469 -and $_.State -eq 'Established' })
       Start-Sleep -Milliseconds 750
+    }
+    $rpcStatus='not_sampled'; $adapterConfirmed=$false
+    if ($rpcUp -and !$probe.HasExited) {
+      $cliOut=Join-Path $root "synthetic-rpc-$Port.stdout"; $cliErr=Join-Path $root "synthetic-rpc-$Port.stderr"
+      try {
+        $call=Start-Process $cli.FullName -ArgumentList @('-p',"127.0.0.1:$Port",'-n','lanora-room','-o','json','node') -PassThru -WindowStyle Hidden -RedirectStandardOutput $cliOut -RedirectStandardError $cliErr
+        if (!$call.WaitForExit(3500)) { Stop-Process -Id $call.Id -ErrorAction SilentlyContinue; $rpcStatus='timeout' }
+        elseif ($call.ExitCode -ne 0) { $rpcStatus='nonzero_exit' }
+        else {
+          $view=Get-Content $cliOut -Raw | ConvertFrom-Json
+          $ip=([string]$view.ipv4_addr).Split('/')[0]
+          if ($ip -match '^\d{1,3}(?:\.\d{1,3}){3}$' -and $ip -ne '0.0.0.0') {
+            $rpcStatus='ipv4_reported'
+            $adapterConfirmed=[bool](Get-NetIPAddress -IPAddress $ip -AddressFamily IPv4 -ErrorAction SilentlyContinue)
+          } else { $rpcStatus='no_ipv4_reported' }
+        }
+      } catch { $rpcStatus='sample_failed' }
+      finally { Remove-Item $cliOut,$cliErr -ErrorAction SilentlyContinue }
     }
     $preCleanupExit=if($probe.HasExited){$probe.ExitCode}else{$null}
     if (!$probe.HasExited) { $probe.Kill() }
@@ -123,7 +143,7 @@ enable_exit_node = false
       if ($messages -match '(?i)address already in use|error 10048') {'bind_conflict'}
       if ($messages -match '(?i)panic|backtrace') {'panic'}
     )
-    $evidence = @{label=$Label; rpcListen=$rpcUp; relayTcp=$relayConnected; exitBeforeCleanup=$preCleanupExit; diagnostics=$reasons; hadOutput=[bool]$messages.Trim()} | ConvertTo-Json -Compress
+    $evidence = @{label=$Label; rpcListen=$rpcUp; wildcardDefaultRpc=$wildcardDefault; relayTcp=$relayConnected; exitBeforeCleanup=$preCleanupExit; rpcStatus=$rpcStatus; adapterIpv4Confirmed=$adapterConfirmed; diagnostics=$reasons; hadOutput=[bool]$messages.Trim()} | ConvertTo-Json -Compress
     Write-Host "Redacted installed core probe: $evidence"
   } finally {
     if ($probe -and !$probe.HasExited) { $probe.Kill() }
@@ -225,12 +245,19 @@ try {
   $summary = Join-Path $root 'observed.json'
   if (Test-Path $summary) { Write-Host "Redacted native observer: $(Get-Content $summary -Raw)" }
   if ($browserCode -ne 0) {
-    $body = @{ username='QA Core Probe'; deviceId=[guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
-    try {
-      $companionIdentity = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/network/join" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5
-      Invoke-InstalledCoreProbe -Label 'repository-working-directory' -Cwd (Get-Location).Path -Port 18470 -Network $companionIdentity.network
-      Invoke-InstalledCoreProbe -Label 'bundled-resource-working-directory' -Cwd $core.DirectoryName -Port 18471 -Network $companionIdentity.network
-    } catch { Write-Host 'Synthetic direct probe fixture or diagnostics failed; no raw output emitted.' }
+    $syntheticNetwork = @{
+      networkName='lanora-' + [guid]::NewGuid().ToString('N')
+      networkSecret=[Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+      peerUrl='tcp://127.0.0.1:18469'
+    }
+    foreach ($case in @(
+      @{label='repository-working-directory';cwd=(Get-Location).Path;port=18470;rpc=$false},
+      @{label='bundled-resource-working-directory';cwd=$core.DirectoryName;port=18471;rpc=$false},
+      @{label='bundled-resource-explicit-cli-rpc';cwd=$core.DirectoryName;port=18472;rpc=$true}
+    )) {
+      try { Invoke-InstalledCoreProbe -Label $case.label -Cwd $case.cwd -Port $case.port -Network $syntheticNetwork -ExplicitRpc:$case.rpc }
+      catch { Write-Host "Synthetic direct probe failed at $($case.label): $($_.Exception.GetType().Name). No raw output emitted." }
+    }
     throw 'Installed LANORA network smoke failed; see redacted stage evidence.'
   }
 } finally {
