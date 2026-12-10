@@ -13,12 +13,6 @@ LANORA برنامه‌ای متن‌باز و خودمیزبان برای باز
 
 [![CI](https://github.com/kavianpcx/LANORA/actions/workflows/ci.yml/badge.svg?branch=release/0.2.x)](https://github.com/kavianpcx/LANORA/actions/workflows/ci.yml) [![ساخت برنامه](https://github.com/kavianpcx/LANORA/actions/workflows/windows.yml/badge.svg?branch=release/0.2.x)](https://github.com/kavianpcx/LANORA/actions/workflows/windows.yml) [![مجوز MIT](https://img.shields.io/badge/license-MIT-4355DB)](LICENSE) [![آخرین آلفا](https://img.shields.io/github/v/release/kavianpcx/LANORA?include_prereleases&label=alpha)](https://github.com/kavianpcx/LANORA/releases)
 
-## نمای نرم‌افزار
-
-![تصویر واقعی از پنجرهٔ لانورا هنگام اجرای نخست در لینوکس](docs/screenshots/linux-first-launch.png)
-
-*تصویر واقعی ثبت‌شده در تست اجرای دسکتاپ لینوکس است. ظاهر ویندوز و بعضی جزئیات نسخه‌های آلفای جدیدتر ممکن است متفاوت باشد.*
-
 ## راه‌اندازی سرور LANORA
 
 روی VPS لینوکسی با [پیش‌نیازهای نصب‌شده](docs/SELF_HOSTING.md#1-prepare-the-vps)، این دو دستور را به‌ترتیب بزنید:
@@ -35,13 +29,17 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-در اجرای اول، برای تأیید IP پیشنهادی **Enter** بزنید. اگر IP پیشنهاد نشد، IP عمومی پنل VPS را بدون `https://` وارد کنید.
-
-وقتی پرسید `Require a password for players? [Y/n]`، برای **رمزدار** Enter بزنید و رمز را دو بار وارد کنید. برای **بدون رمز** `n` بزنید؛ در این حالت هر کسی که به سرور دسترسی داشته باشد می‌تواند درخواست عضویت بدهد.
-
-نشانی `https://…` که در پایان چاپ می‌شود را در برنامهٔ LANORA وارد کنید و **Connect** را بزنید.
+۱. **نشانی سرور:** برای تأیید IP عمومی پیشنهادی **Enter** بزنید یا IP عمومی VPS یا دامنه‌ای را که به آن وصل است وارد کنید. اینجا `https://` ننویسید.
+۲. **دسترسی بازیکن‌ها:** در پاسخ به `Require a password for players? [Y/n]`، **Enter** بزنید و رمز دلخواهتان را دو بار وارد کنید. برای حالت بدون رمز `n` بزنید. حالت بدون رمز فقط برای سروری مناسب است که دسترسی به آن محدود به افراد مورداعتماد است.
+۳. **داخل برنامه:** نشانی کامل **Player address** را از خروجی کپی کنید، مثلاً `https://203.0.113.10`. آن را در LANORA وارد کنید و **اتصال به سرور** یا **اتصال به شبکه** را بزنید. فقط اگر برنامه رمز خواست، آن را وارد کنید. به نشانی شمارهٔ پورت اضافه نکنید.
 
 [↻ به‌روزرسانی سرور](docs/SELF_HOSTING.md#updating-an-existing-installation) · [رفع خطا و تغییر رمز](docs/SELF_HOSTING.md)
+
+## نمای نرم‌افزار
+
+![تصویر واقعی از پنجرهٔ لانورا هنگام اجرای نخست در لینوکس](docs/screenshots/linux-first-launch.png)
+
+*تصویر واقعی ثبت‌شده در تست اجرای دسکتاپ لینوکس است. ظاهر ویندوز و بعضی جزئیات نسخه‌های آلفای جدیدتر ممکن است متفاوت باشد.*
 
 ## دانلود و اتصال بازیکنان
 
