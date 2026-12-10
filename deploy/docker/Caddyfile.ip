@@ -1,0 +1,19 @@
+{
+	default_sni {$LANORA_PUBLIC_HOST}
+}
+
+https://{$LANORA_PUBLIC_HOST} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	encode zstd gzip
+	handle /api/* {
+		reverse_proxy api:{$LANORA_API_INTERNAL_PORT:8080} {
+			header_up X-Lanora-Client-IP {remote_host}
+		}
+	}
+	respond "LANORA API server" 200
+}

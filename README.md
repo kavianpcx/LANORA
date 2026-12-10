@@ -35,13 +35,13 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-Setup shows the IPv4 address Linux would use for an outgoing connection, when available. It is only a DNS hint. If it is private, missing, or differs from your hosting panel, use the public IP shown by your provider for DNS. Always enter the **hostname**, not the IP, at the prompt. The supported setup needs a hostname for trusted HTTPS; it does not set up a trusted certificate for a bare IP.
+Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, or type the public IP shown in your VPS panel. A DNS hostname pointing at the VPS also works.
 
-**Before you run it:** Point your domain (for example, `games.example.com`) at the VPS public IP. Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Run as a user who can run `docker info`; if you're already logged in as root, don't add `sudo`. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP** in both the VPS and provider firewalls. **443/UDP** is optional for HTTP/3; don't expose the internal API port **8080**.
+**Before you run it:** Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. Allow inbound **80/TCP**, **443/TCP**, and **11010/TCP + UDP**. Keep **8080** private.
 
 If Lanowatch or another service already uses **80/443** on this IP, stop here rather than starting a second Caddy. The stock setups cannot both claim those ports. Use a separate VPS or have your administrator configure one reverse proxy for both apps.
 
-1. When prompted, enter just your domain, such as `games.example.com`, with no `https://` or trailing path.
+1. Accept the detected public IPv4 or type your address, without `https://` or a path. Copy the HTTPS address printed after setup into the desktop client.
 2. Keep the default **Yes** for player-password protection. Enter a password of at least 12 characters twice; it isn't displayed. Share it privately, not the contents of `.env`.
 3. Check the URL printed by the script from a different network. Replace the example hostname in this command with yours:
 

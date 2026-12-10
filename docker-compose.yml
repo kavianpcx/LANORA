@@ -33,6 +33,7 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/caddy.Dockerfile
+    command: ["caddy", "run", "--config", "/etc/caddy/${LANORA_CADDY_CONFIG:-Caddyfile}", "--adapter", "caddyfile"]
     restart: unless-stopped
     environment:
       LANORA_PUBLIC_HOST: ${LANORA_PUBLIC_HOST:?Set LANORA_PUBLIC_HOST in .env}
