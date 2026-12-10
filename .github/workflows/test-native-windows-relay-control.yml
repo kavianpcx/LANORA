@@ -1,0 +1,18 @@
+name: LANORA Windows control relay
+on:
+  push:
+    branches:
+      - test/lanora-native-windows-relay-20261210
+permissions:
+  contents: read
+jobs:
+  control-relay:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Trace PINNED bundled Windows EasyTier isolated relay
+        shell: pwsh
+        run: ./tests/windows-relay-control.ps1
