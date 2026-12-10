@@ -45,53 +45,29 @@ The VPS address connects the app to the LANORA API. Game traffic uses EasyTier's
 
 For local development on the same computer, the API can be reached at `http://localhost:8080` or `http://127.0.0.1:8080`. Public servers must use HTTPS. `localhost` always means the computer running the desktop app; it cannot reach a VPS. Port 1420 is the frontend development server, not the API.
 
-## Run your own server with Docker Compose
+## Start the LANORA server
 
-**Before you paste:** Install [Docker Engine, Compose and Buildx](https://docs.docker.com/engine/install/), Git, OpenSSL and curl. On Ubuntu 26.04, the distro packages are `docker.io`, `docker-compose-v2`, and `docker-buildx`. Run from a Docker-capable user (the `root` account can run the command as written). Allow inbound **TCP 80/443**, **UDP 443**, and **TCP/UDP 11010** through both firewalls. Keep the internal API port 8080 private.
+On your Linux VPS, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-your-vps), then run these two commands in order:
 
-LANORA's Docker Caddy uses ports 80 and 443. If another proxy already uses those ports (for example, Caddy for Lanowatch), **don't run both default setups on that IP**. Co-hosting needs one proxy with separate hostnames and private routes.
-
-On the Linux VPS, copy these two commands in order:
-
-**1. Download LANORA:**
+**1. Download (first time only)**
 
 ```bash
 git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
 ```
 
-**2. Run setup:**
+**2. Start the server**
 
 ```bash
 bash LANORA/scripts/setup-server.sh
 ```
 
-Setup suggests the public IPv4 when Linux can detect it. Press Enter to use it, or type the public IP shown in your VPS panel. A DNS hostname pointing at the VPS also works.
+On first run, press **Enter** to accept the suggested public IP. If none appears, enter the public IP from your VPS panel without `https://`.
 
-1. Accept the detected public IP or enter your address without `https://`. Keep **Yes** when asked whether to require a player password, then enter a password (16 characters or more recommended) twice. Leave `.env` on the server; it's not for players.
-2. **Copy the HTTPS address printed at the end** into LANORA and choose **Connect to server**. Use that address in the app, not a local address or the game host's virtual IP.
-3. **Check from outside the VPS.** Replace the example address with your public IP or hostname:
+When asked `Require a password for players? [Y/n]`, press **Enter** to require one and enter it twice, or type `n` to skip it. Without a password, anyone who can reach the server can request to join.
 
-   ~~~sh
-   curl --fail https://games.example.com/api/v1/health
-   ~~~
+Paste the `https://…` address printed at the end into LANORA and click **Connect**.
 
-To print local service status or restart an existing setup, run the following **from the LANORA checkout**:
-
-~~~sh
-bash scripts/server.sh status
-bash scripts/setup-server.sh
-~~~
-
-The setup command reuses the saved settings. The status command is a local check; it doesn't confirm that the public relay works.
-
-To update the checkout and rebuild the services:
-
-~~~sh
-git pull --ff-only
-docker compose up -d --build
-~~~
-
-Compose keeps the SQLite database and Caddy certificates in named Docker volumes. Do not use `docker compose down --volumes` for a routine update; it deletes persistent data. Back up `.env` and the `lanora_data`, `caddy_data`, and `caddy_config` volumes before server maintenance.
+[↻ Update the server](docs/SELF_HOSTING.md#5-update-an-existing-server) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
 
 ## How LANORA works
 
