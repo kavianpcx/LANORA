@@ -3,9 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'This setup path supports Linux x86-64.' >&2; exit 1; }
-for tool in go curl tar sha256sum busybox; do
-  command -v "$tool" >/dev/null || { echo "Missing $tool. On Ubuntu install golang-go, busybox-static and ca-certificates." >&2; exit 1; }
+[[ $# -le 1 && ( ${1:-} == '' || ${1:-} == --prebuilt ) ]] ||
+  { echo 'Usage: bash scripts/prepare-local-images.sh [--prebuilt]' >&2; exit 1; }
+for tool in curl tar sha256sum busybox; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool. On Ubuntu install busybox-static and ca-certificates." >&2; exit 1; }
 done
+if [[ ${1:-} != --prebuilt ]] && ! command -v go >/dev/null; then
+  echo 'Install golang-go or use --prebuilt.' >&2; exit 1
+fi
 [[ -s /etc/ssl/certs/ca-certificates.crt ]] || { echo 'Install ca-certificates first.' >&2; exit 1; }
 [[ ! -e .lanora-local-images && ! -L .lanora-local-images ]] || { echo 'Local image context already exists; no files were changed.' >&2; exit 1; }
 # BusyBox must be static to run with no base image.
@@ -29,13 +34,21 @@ cp "$(command -v busybox)" "$stage/caddy/wget"
 cp deploy/docker/Caddyfile deploy/docker/Caddyfile.ip "$stage/caddy/"
 cp /etc/ssl/certs/ca-certificates.crt "$stage"/caddy/
 cp /etc/ssl/certs/ca-certificates.crt "$stage"/api/
-printf 'Building LANORA API locally with one worker. This can take a few minutes.\n'
-out="$PWD/$stage/api/lanora-api"
-(
-  cd services/api
-  GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.4 \
-    GOMAXPROCS=1 CGO_ENABLED=0 go build -p=1 -mod=readonly -trimpath -ldflags='-s -w' -o "$out" ./cmd/lanora-api
-)
+if [[ ${1:-} == --prebuilt ]]; then
+  curl --proto '=https' --proto-redir '=https' -fLsS --max-time 120 \
+    -o "$stage/api/lanora-api" https://github.com/kavianpcx/LANORA/releases/download/server-v0.3.0-1/lanora-api-linux-amd64
+  printf '%s  %s\n' 5a2e1256a1b3da8ae2f1f0d25f069db19c33d54d231ca06e5535a73e087b8cb5 \
+    "$stage/api/lanora-api" | sha256sum --strict -c
+  chmod 755 "$stage/api/lanora-api"
+else
+  printf 'Building LANORA API locally with one worker. This can take a few minutes.\n'
+  out="$PWD/$stage/api/lanora-api"
+  (
+    cd services/api
+    GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.4 \
+      GOMAXPROCS=1 CGO_ENABLED=0 go build -p=1 -mod=readonly -trimpath -ldflags='-s -w' -o "$out" ./cmd/lanora-api
+  )
+fi
 cat > "$stage/api/Dockerfile" <<'DOCKER'
 FROM scratch
 COPY lanora-api /lanora-api
