@@ -13,12 +13,6 @@ LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-su
 
 [![CI](https://github.com/kavianpcx/LANORA/actions/workflows/ci.yml/badge.svg?branch=release/0.2.x)](https://github.com/kavianpcx/LANORA/actions/workflows/ci.yml) [![Desktop builds](https://github.com/kavianpcx/LANORA/actions/workflows/windows.yml/badge.svg?branch=release/0.2.x)](https://github.com/kavianpcx/LANORA/actions/workflows/windows.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-4355DB)](LICENSE) [![Latest alpha](https://img.shields.io/github/v/release/kavianpcx/LANORA?include_prereleases&label=alpha)](https://github.com/kavianpcx/LANORA/releases)
 
-## Desktop preview
-
-![LANORA desktop first-launch screenshot on Linux](docs/screenshots/linux-first-launch.png)
-
-*Real Linux screenshot captured in a desktop CI smoke test. The Windows interface and details in newer alpha builds may differ.*
-
 ## Start the LANORA server
 
 On your Linux VPS, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps), then run these two commands in order:
@@ -35,13 +29,17 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-On first run, press **Enter** to accept the suggested public IP. If none appears, enter the public IP from your VPS panel without `https://`.
-
-When asked `Require a password for players? [Y/n]`, press **Enter** to require one and enter it twice, or type `n` to skip it. Without a password, anyone who can reach the server can request to join.
-
-Paste the `https://…` address printed at the end into LANORA and click **Connect**.
+1. **Server address:** Press **Enter** to accept the suggested public IP, or enter your VPS’s public IP or a DNS name pointing to it. Do not type `https://` here.
+2. **Player access:** At `Require a password for players? [Y/n]`, press **Enter** to set your own password and enter it twice, or type `n` for no password. Use passwordless mode only when access is restricted to people you trust.
+3. **In the app:** Copy the full **Player address** printed by setup, such as `https://203.0.113.10`. Paste it into LANORA and click **Connect to server** or **Connect to network**. Enter the player password only if asked. Do not add a port.
 
 [↻ Update the server](docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
+
+## Desktop preview
+
+![LANORA desktop first-launch screenshot on Linux](docs/screenshots/linux-first-launch.png)
+
+*Real Linux screenshot captured in a desktop CI smoke test. The Windows interface and details in newer alpha builds may differ.*
 
 ## Download and connect as a player
 
