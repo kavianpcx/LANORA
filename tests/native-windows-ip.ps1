@@ -53,7 +53,16 @@ $env:LANORA_DB_PATH = Join-Path $root 'qa.sqlite'
 # this fresh local fixture is changed, using a random single-run admin token.
 $env:LANORA_ADMIN_TOKEN = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
 $env:LANORA_SHARED_NETWORK_CODE = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(16)).ToLowerInvariant()
-$env:LANORA_RELAY_PEER_URL = 'tcp://127.0.0.1:18469'
+$relayAddress='127.0.0.1'
+if ($env:LANORA_QA_PRIVATE_RELAY -eq '1') {
+  $candidateAddress=(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.IPv4Address } | Select-Object -First 1).IPv4Address.IPAddress | Select-Object -First 1
+  if (!$candidateAddress -or $candidateAddress -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+    throw 'Requested private relay fixture, but no RFC1918 Windows IPv4 was available'
+  }
+  $relayAddress=$candidateAddress
+}
+$env:LANORA_RELAY_PEER_URL = "tcp://${relayAddress}:18469"
+Write-Host "Relay fixture uses $(if($relayAddress -eq '127.0.0.1'){'loopback'}else{'private Windows adapter'}); API and RPC stay on loopback."
 $env:LANORA_ALLOWED_ORIGINS = 'tauri://localhost,http://tauri.localhost,https://tauri.localhost'
 $env:LANORA_QA_CDP = 'http://127.0.0.1:18467'
 $env:LANORA_QA_API = 'http://127.0.0.1:18468'
@@ -64,7 +73,7 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'WebView'
 $relaySecret = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
 $relayArgs = @('--no-tun', '--network-name', 'lanora-qa-relay-control', '--network-secret', $relaySecret,
-  '--listeners', 'tcp://127.0.0.1:18469', '--relay-network-whitelist', 'lanora-*')
+  '--listeners', $env:LANORA_RELAY_PEER_URL, '--relay-network-whitelist', 'lanora-*')
 $relay = $null
 $api = $null
 $desktop = $null
@@ -74,7 +83,7 @@ function Invoke-InstalledCoreProbe([string]$Label, [string]$Cwd, [int]$Port, $Ne
   $cfg = Join-Path $root "synthetic-core-$Port.toml"
   if ($Network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
       $Network.networkSecret -notmatch '^[0-9a-f]{64}$' -or
-      $Network.peerUrl -ne 'tcp://127.0.0.1:18469') { throw 'Synthetic fixture identity/relay did not match expected loopback shape' }
+      $Network.peerUrl -ne $env:LANORA_RELAY_PEER_URL) { throw 'Synthetic fixture identity/relay did not match expected loopback shape' }
   $configText = @"
 instance_name = "lanora-room"
 dhcp = true
@@ -85,7 +94,7 @@ listeners = []
 exit_nodes = []
 
 [[peer]]
-uri = "tcp://127.0.0.1:18469"
+uri = "$env:LANORA_RELAY_PEER_URL"
 
 [network_identity]
 network_name = "$($Network.networkName)"
@@ -179,7 +188,7 @@ try {
   $relayUp = $false
   for ($i=0; $i -lt 20; $i++) {
     $tcp = [Net.Sockets.TcpClient]::new()
-    try { $tcp.Connect('127.0.0.1',18469); $relayUp = $true; break } catch {}
+    try { $tcp.Connect($relayAddress,18469); $relayUp = $true; break } catch {}
     finally { $tcp.Dispose() }
     if ($relay.HasExited) { throw 'Disposable EasyTier relay exited' }
     Start-Sleep -Milliseconds 300
@@ -194,7 +203,7 @@ try {
     $network=$join.network
     if ($network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
         $network.networkSecret -notmatch '^[0-9a-f]{64}$' -or
-        $network.peerUrl -ne 'tcp://127.0.0.1:18469') { throw 'Candidate companion fixture received invalid network identity' }
+        $network.peerUrl -ne $env:LANORA_RELAY_PEER_URL) { throw 'Candidate companion fixture received invalid network identity' }
     $companionConfig = Join-Path $root 'companion.toml'
     @"
 instance_name = "qa-companion"
@@ -204,7 +213,7 @@ stun_servers_v6 = []
 listeners = []
 
 [[peer]]
-uri = "tcp://127.0.0.1:18469"
+uri = "$env:LANORA_RELAY_PEER_URL"
 
 [network_identity]
 network_name = "$($network.networkName)"
@@ -294,7 +303,7 @@ no_tun = true
     $syntheticNetwork = @{
       networkName='lanora-' + [guid]::NewGuid().ToString('N')
       networkSecret=[Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
-      peerUrl='tcp://127.0.0.1:18469'
+      peerUrl=$env:LANORA_RELAY_PEER_URL
     }
     foreach ($case in @(
       @{label='repository-working-directory';cwd=(Get-Location).Path;port=18470;rpc=$false},

@@ -53,6 +53,8 @@ jobs:
           $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe -File | Select-Object -First 1
           if (!$exe) { throw 'Candidate installer missing' }
           "LANORA_QA_INSTALLER=$($exe.FullName)" >> $env:GITHUB_ENV
-      - name: Connect from rebuilt installed desktop
+      - name: Connect from rebuilt installed desktop to the Windows private-NIC relay
+        env:
+          LANORA_QA_PRIVATE_RELAY: '1'
         shell: pwsh
         run: ./tests/native-windows-ip.ps1
