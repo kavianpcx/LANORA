@@ -62,6 +62,74 @@ $relay = $null
 $api = $null
 $desktop = $null
 $observation = $null
+function Invoke-InstalledCoreProbe([string]$Label, [string]$Cwd, [int]$Port, $Network) {
+  $cfg = Join-Path $root "synthetic-core-$Port.toml"
+  if ($Network.networkName -notmatch '^lanora-[0-9a-f]{32}$' -or
+      $Network.networkSecret -notmatch '^[0-9a-f]{64}$' -or
+      $Network.peerUrl -ne 'tcp://127.0.0.1:18469') { throw 'Synthetic fixture identity/relay did not match expected loopback shape' }
+  $configText = @"
+instance_name = "lanora-room"
+dhcp = true
+stun_servers = []
+stun_servers_v6 = []
+rpc_portal = "127.0.0.1:$Port"
+listeners = []
+exit_nodes = []
+
+[[peer]]
+uri = "tcp://127.0.0.1:18469"
+
+[network_identity]
+network_name = "$($Network.networkName)"
+network_secret = "$($Network.networkSecret)"
+
+[flags]
+enable_encryption = true
+enable_exit_node = false
+"@
+  Set-Content -Path $cfg -Value $configText -Encoding utf8NoBOM
+  $probe = $null
+  try {
+    $psi = [Diagnostics.ProcessStartInfo]::new($core.FullName)
+    $psi.WorkingDirectory = $Cwd
+    $psi.CreateNoWindow = $true
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
+    foreach ($arg in @('--config-file',$cfg,'--disable-env-parsing')) { $psi.ArgumentList.Add($arg) }
+    $probe = [Diagnostics.Process]::Start($psi)
+    $probe.StandardInput.Close()
+    $stdoutTask = $probe.StandardOutput.ReadToEndAsync()
+    $stderrTask = $probe.StandardError.ReadToEndAsync()
+    $rpcUp=$false; $relayConnected=$false
+    $deadline=[DateTime]::UtcNow.AddSeconds(12)
+    while (!$probe.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+      $cons = @(Get-NetTCPConnection -OwningProcess $probe.Id -ErrorAction SilentlyContinue)
+      $rpcUp = $rpcUp -or [bool]($cons | Where-Object { $_.LocalPort -eq $Port -and $_.State -eq 'Listen' })
+      $relayConnected = $relayConnected -or [bool]($cons | Where-Object { $_.RemotePort -eq 18469 -and $_.State -eq 'Established' })
+      Start-Sleep -Milliseconds 750
+    }
+    $preCleanupExit=if($probe.HasExited){$probe.ExitCode}else{$null}
+    if (!$probe.HasExited) { $probe.Kill() }
+    $probe.WaitForExit()
+    $messages = $stdoutTask.GetAwaiter().GetResult() + "`n" + $stderrTask.GetAwaiter().GetResult()
+    $reasons = @(
+      if ($messages -match '(?i)access is denied|access denied|permission denied|not elevated|administrator privileges') {'permission'}
+      if ($messages -match '(?i)no signature|signer .*not match|embedded signature|0x800b010[09]') {'signature'}
+      if ($messages -match '(?i)wintun|create tun|tun device') {'wintun_or_adapter'}
+      if ($messages -match '(?i)unexpected argument|error:.*argument') {'argument'}
+      if ($messages -match '(?i)failed to parse|invalid toml|TOML parse') {'config_parse'}
+      if ($messages -match '(?i)address already in use|error 10048') {'bind_conflict'}
+      if ($messages -match '(?i)panic|backtrace') {'panic'}
+    )
+    $evidence = @{label=$Label; rpcListen=$rpcUp; relayTcp=$relayConnected; exitBeforeCleanup=$preCleanupExit; diagnostics=$reasons; hadOutput=[bool]$messages.Trim()} | ConvertTo-Json -Compress
+    Write-Host "Redacted installed core probe: $evidence"
+  } finally {
+    if ($probe -and !$probe.HasExited) { $probe.Kill() }
+    Remove-Item $cfg -ErrorAction SilentlyContinue
+  }
+}
 try {
   $relay = Start-Process $core.FullName -ArgumentList $relayArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'relay.stdout') -RedirectStandardError (Join-Path $root 'relay.stderr')
   $api = Start-Process $serverExe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'api.stdout') -RedirectStandardError (Join-Path $root 'api.stderr')
@@ -156,7 +224,15 @@ try {
   }
   $summary = Join-Path $root 'observed.json'
   if (Test-Path $summary) { Write-Host "Redacted native observer: $(Get-Content $summary -Raw)" }
-  if ($browserCode -ne 0) { throw 'Installed LANORA network smoke failed; see redacted stage evidence.' }
+  if ($browserCode -ne 0) {
+    $body = @{ username='QA Core Probe'; deviceId=[guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+    try {
+      $companionIdentity = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/network/join" -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 5
+      Invoke-InstalledCoreProbe -Label 'repository-working-directory' -Cwd (Get-Location).Path -Port 18470 -Network $companionIdentity.network
+      Invoke-InstalledCoreProbe -Label 'bundled-resource-working-directory' -Cwd $core.DirectoryName -Port 18471 -Network $companionIdentity.network
+    } catch { Write-Host 'Synthetic direct probe fixture or diagnostics failed; no raw output emitted.' }
+    throw 'Installed LANORA network smoke failed; see redacted stage evidence.'
+  }
 } finally {
   if ($observation) {
     Stop-Job $observation -ErrorAction SilentlyContinue
