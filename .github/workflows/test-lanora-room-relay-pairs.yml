@@ -1,0 +1,42 @@
+name: LANORA room-mode two-peer relay QA
+on:
+  push:
+    branches: [qa/lanora-room-modes-native]
+    paths: [.github/workflows/test-lanora-room-relay-pairs.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  two-real-peers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the exact tested API and the pinned EasyTier distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api_artifact=16432879664
+          expected_archive=48239dae30f7f67507c72d8475bb6bfa1a2e9e34e4cf24c907997b9bd665d9f1
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$api_artifact" | jq -e --arg digest "sha256:$expected_archive" '.digest == $digest and .workflow_run.id == 48605074570 and .name == "lanora-room-modes-linux-preview"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$api_artifact/zip" > api.zip
+          echo "$expected_archive  api.zip" | sha256sum --strict -c -
+          mkdir exact-api easytier
+          unzip -q api.zip -d exact-api
+          chmod +x exact-api/lanora-api-linux-amd64
+          echo '5876fdc848bc49a91812714e6f87cf5d6a6a809a9f31d8c88188425fff19f765  exact-api/lanora-api-linux-amd64' | sha256sum --strict -c -
+          curl -fsSL --retry 3 https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/easytier-linux-x86_64-v2.6.4.zip -o easytier.zip
+          echo '61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  easytier.zip' | sha256sum --strict -c -
+          unzip -q easytier.zip -d easytier
+      - name: Exchange TCP and UDP over each authorized virtual network
+        run: |
+          set -euo pipefail
+          core=$(find easytier -name easytier-core -type f -print -quit)
+          cli=$(find easytier -name easytier-cli -type f -print -quit)
+          chmod +x "$core" "$cli"
+          for mode in direct shared; do
+            sudo "$(command -v python3)" tests/namespace-room-modes.py "$core" "$cli" exact-api/lanora-api-linux-amd64 "$mode"
+          done
