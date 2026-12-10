@@ -66,7 +66,7 @@ function localDeviceId() {
 export default function App() {
   const [startupReady, setStartupReady] = useState(false);
   const [showStartupSkeleton, setShowStartupSkeleton] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.3.0-alpha.3");
+  const [appVersion, setAppVersion] = useState("0.3.0-alpha.4");
   const [appVersionLoaded, setAppVersionLoaded] = useState(false);
   const [lang, setLang] = useState<Lang>(() =>
     localStorage.getItem("lanora.language") === "fa" ? "fa" : "en",
