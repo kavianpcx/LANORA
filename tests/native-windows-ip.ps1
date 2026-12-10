@@ -1,0 +1,100 @@
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+$elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Write-Host "Runner token privileges: Administrator=$elevated. Test starts the installed app with this same process token, without RunAs."
+
+$root = Join-Path $env:RUNNER_TEMP 'LANORA-Native-QA'
+New-Item $root -ItemType Directory -Force | Out-Null
+$setup = Join-Path $root 'LANORA-Setup.exe'
+$expected = '8f21ece56d7ceb219b7a5157554b217261daf9e66dde902efe57fb103428cf98'
+$installerUrl = 'https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.3/LANORA_0.3.0-alpha.3_x64-setup.exe'
+& curl.exe --fail --location --retry 3 "$installerUrl" -o "$setup"
+if ($LASTEXITCODE -ne 0 -or (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+  throw 'Published installer SHA-256 mismatch or download failed'
+}
+Write-Host "Exact published installer SHA-256: $expected"
+$destination = Join-Path $root 'Installed'
+$install = Start-Process $setup -ArgumentList '/S', "/D=$destination" -Wait -PassThru
+if ($install.ExitCode -ne 0) { throw 'Windows installer returned failure' }
+$appPath = Get-ChildItem $destination -Filter 'lanora-desktop.exe' -Recurse -File | Select-Object -First 1
+$core = Get-ChildItem $destination -Filter 'easytier-core.exe' -Recurse -File | Select-Object -First 1
+$cli = Get-ChildItem $destination -Filter 'easytier-cli.exe' -Recurse -File | Select-Object -First 1
+if (!$appPath -or !$core -or !$cli) { throw 'Installed LANORA or bundled EasyTier program missing' }
+& $core.FullName --version
+if ($LASTEXITCODE -ne 0) { throw 'Installed EasyTier cannot execute' }
+
+$env:CGO_ENABLED = '0'
+$serverExe = Join-Path $root 'lanora-api.exe'
+Push-Location qa-server/services/api
+try {
+  & go build -trimpath -o "$serverExe" ./cmd/lanora-api
+  if ($LASTEXITCODE -ne 0) { throw 'Go fixture server build failed' }
+} finally { Pop-Location }
+
+Copy-Item ./tests/native-windows-ip.cjs $root
+Push-Location $root
+try {
+  npm install --ignore-scripts --no-audit --no-fund --save-exact playwright@1.58.2
+  if ($LASTEXITCODE -ne 0) { throw 'Playwright test harness install failed' }
+} finally { Pop-Location }
+
+$env:LANORA_LISTEN_ADDR = '127.0.0.1:18468'
+$env:LANORA_DB_PATH = Join-Path $root 'qa.sqlite'
+$env:LANORA_ROOM_MODE = 'direct'
+$env:LANORA_RELAY_PEER_URL = 'tcp://127.0.0.1:18469'
+$env:LANORA_ALLOWED_ORIGINS = 'tauri://localhost,http://tauri.localhost,https://tauri.localhost'
+$env:LANORA_QA_CDP = 'http://127.0.0.1:18467'
+$env:LANORA_QA_API = 'http://127.0.0.1:18468'
+$env:LANORA_QA_NATIVE_RESULT = Join-Path $root 'native-result.json'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=18467 --no-proxy-server'
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root 'WebView'
+$relaySecret = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+$relayArgs = @('--no-tun', '--network-name', 'lanora-qa-relay-control', '--network-secret', $relaySecret,
+  '--listeners', 'tcp://127.0.0.1:18469', '--relay-network-whitelist', 'lanora-*')
+$relay = $null
+$api = $null
+$desktop = $null
+try {
+  $relay = Start-Process $core.FullName -ArgumentList $relayArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'relay.stdout') -RedirectStandardError (Join-Path $root 'relay.stderr')
+  $api = Start-Process $serverExe -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root 'api.stdout') -RedirectStandardError (Join-Path $root 'api.stderr')
+  $mode = $null
+  for ($i=0; $i -lt 30; $i++) {
+    try {
+      $mode = Invoke-RestMethod "$env:LANORA_QA_API/api/v1/connection-info" -TimeoutSec 2
+      if ($mode.roomMode -eq 'direct' -and $mode.playerAuth -eq 'passwordless') { break }
+    } catch {}
+    if ($relay.HasExited -or $api.HasExited) { throw 'Disposable local API or relay process failed before desktop launch' }
+    Start-Sleep -Milliseconds 300
+  }
+  if ($mode.roomMode -ne 'direct' -or $mode.playerAuth -ne 'passwordless') { throw 'Direct API fixture unavailable' }
+  $relayUp = $false
+  for ($i=0; $i -lt 20; $i++) {
+    $tcp = [Net.Sockets.TcpClient]::new()
+    try { $tcp.Connect('127.0.0.1',18469); $relayUp = $true; break } catch {}
+    finally { $tcp.Dispose() }
+    if ($relay.HasExited) { throw 'Disposable EasyTier relay exited' }
+    Start-Sleep -Milliseconds 300
+  }
+  if (!$relayUp) { throw 'Disposable EasyTier relay never opened its loopback TCP port' }
+  Write-Host 'Disposable Direct API and EasyTier TCP relay are listening on loopback.'
+  $desktop = Start-Process $appPath.FullName -PassThru
+  & node (Join-Path $root 'native-windows-ip.cjs')
+  $browserCode = $LASTEXITCODE
+  if (Test-Path $env:LANORA_QA_NATIVE_RESULT) {
+    $result = Get-Content $env:LANORA_QA_NATIVE_RESULT -Raw | ConvertFrom-Json
+    if ($result.ip) {
+      $nativeIp = Get-NetIPAddress -IPAddress $result.ip -AddressFamily IPv4 -ErrorAction SilentlyContinue
+      if (!$nativeIp) { throw 'Application reported a virtual IP absent from the actual Windows IPv4 adapters' }
+      Write-Host 'Actual Windows IPv4 adapter confirmed the same virtual IP shown by the app.'
+    }
+  }
+  if ($browserCode -ne 0) { throw 'Installed LANORA network smoke failed; see redacted stage evidence.' }
+} finally {
+  if ($desktop -and !$desktop.HasExited) {
+    if (!$desktop.CloseMainWindow() -or !$desktop.WaitForExit(10000)) { Stop-Process -Id $desktop.Id -ErrorAction SilentlyContinue }
+  }
+  foreach ($id in @($api, $relay)) {
+    if ($id -and !$id.HasExited) { Stop-Process -Id $id.Id -ErrorAction SilentlyContinue }
+  }
+}

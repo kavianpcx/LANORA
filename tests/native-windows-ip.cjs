@@ -1,0 +1,58 @@
+'use strict';
+const fs = require('node:fs/promises');
+const { chromium, expect } = require('playwright/test');
+const cdp = process.env.LANORA_QA_CDP;
+const host = process.env.LANORA_QA_API;
+let browser, page;
+let stage = 'native WebView2 launch';
+(async()=>{
+  for (let i=0; i<30; ++i) {
+    try { browser = await chromium.connectOverCDP(cdp, {timeout: 2000}); break; }
+    catch { await new Promise(resolve=>setTimeout(resolve,300)); }
+  }
+  if (!browser) throw Error('CDP not available');
+  for (let i=0; i<30; ++i) {
+    page = browser.contexts().flatMap(c=>c.pages()).find(p=>/tauri\.localhost|tauri:\/\/localhost/.test(p.url()));
+    if (page) break;
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  if (!page) throw Error('LANORA WebView2 target not found');
+  await expect.poll(()=>page.evaluate(()=>typeof window.__TAURI_INTERNALS__?.invoke)).toBe('function');
+  console.log('Exact installed LANORA native WebView2 opened with real Tauri IPC.');
+  stage = 'native launcher and Direct authentication';
+  const onboarding=page.getByRole('button',{name:'Continue',exact:true});
+  const connect=page.getByRole('button',{name:'Connect to network',exact:true});
+  await expect.poll(async()=>await onboarding.isVisible() || await connect.isVisible(),{timeout:15000}).toBe(true);
+  if (await onboarding.isVisible()) {
+    await page.locator('input[name=name]').fill('Windows QA');
+    await onboarding.click();
+    await page.locator('input[name=serverAddress]').fill(host);
+    await page.getByRole('button',{name:'Connect to server',exact:true}).click();
+  } else {
+    await page.getByRole('textbox',{name:'Your server'}).fill(host);
+    await page.getByRole('button',{name:'Connect to network',exact:true}).click();
+  }
+  // With the onboarding modal still active the underlying room may be inert
+  // until the engine is ready; read only its DOM visibility, not its role tree.
+  await expect(page.locator('.app-my-ip-copy')).toBeVisible({timeout:15000});
+  if (await page.getByRole('dialog',{name:'Server Password'}).isVisible()) throw Error('Unexpected password prompt');
+  console.log('Installed UI submitted server URL and entered the Direct room without a password.');
+  stage = 'real EasyTier virtual IP';
+  const nativeStatus=()=>page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
+  await expect.poll(async()=>{
+    const s=await nativeStatus();
+    return s?.running===true && s.state==='tunnel_ready' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(s.virtualIp ?? '');
+  },{timeout:70000,intervals:[300,500,1000,2000]}).toBe(true);
+  const proof=await nativeStatus();
+  await expect(page.locator('.app-my-ip-copy strong')).toHaveText(proof.virtualIp,{timeout:10000});
+  await fs.writeFile(process.env.LANORA_QA_NATIVE_RESULT,JSON.stringify({ip:proof.virtualIp}));
+  console.log('Real EasyTier reported a virtual IP and the installed LANORA UI showed the same address.');
+})().catch(async()=>{
+  let status='unavailable';
+  try {
+    const s=await page?.evaluate(()=>window.__TAURI_INTERNALS__.invoke('engine_status'));
+    if(s) status=JSON.stringify({running:s.running===true,state:['stopped','connecting','tunnel_ready','failed'].includes(s.state)?s.state:'other',ipReported:typeof s.virtualIp==='string'});
+  } catch{}
+  console.error('Native Windows QA failed at '+stage+'; redacted native status: '+status);
+  process.exitCode=1;
+}).finally(()=>{ process.exit(process.exitCode ?? 0); });

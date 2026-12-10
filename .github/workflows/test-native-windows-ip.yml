@@ -1,0 +1,30 @@
+name: LANORA native Windows network QA
+on:
+  push:
+    branches:
+      - test/lanora-native-windows-ip-20261210
+permissions:
+  contents: read
+jobs:
+  installed-windows:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: server-v0.3.0-1
+          path: qa-server
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Test exact released installer on a disposable Windows VM
+        shell: pwsh
+        run: ./tests/native-windows-ip.ps1
