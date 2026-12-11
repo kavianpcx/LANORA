@@ -142,6 +142,16 @@ exit 0
         self.assertIn("do not match", result.stderr)
         self.assertFalse((self.checkout / ".env").exists())
 
+    def test_custom_port_does_not_claim_verified_when_https_is_unreachable(self):
+        args = self.signed_tls()
+        self.fake("curl", "#!/bin/bash\nexit 7\n")
+        self.fake("sleep", "#!/bin/bash\nexit 0\n")
+        result = self.setup("games.example.org", "", False, args, SSL_CERT_FILE=str(self.root / "ca.crt"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("HTTPS was not verified", result.stderr)
+        self.assertNotIn("Player address (verified locally", result.stdout)
+        self.assertTrue((self.checkout / ".env").exists())  # can retry after fixing the listener
+
     def test_custom_port_rejects_the_relay_port(self):
         result = self.setup("games.example.org", "", False, ("--https-port", "11010"))
         self.assertIn("reserved for the relay", result.stderr)

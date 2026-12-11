@@ -1,5 +1,8 @@
 {
   auto_https disable_redirects
+  servers {
+    protocols h1 h2
+  }
 }
 https://{$LANORA_PUBLIC_HOST}:443 {
   tls /run/lanora/fullchain.pem /run/lanora/privkey.pem
