@@ -3,6 +3,10 @@
 
 # LANORA
 
+![LANORA desktop first-launch screenshot on Linux](docs/screenshots/linux-first-launch.png)
+
+*Real Linux screenshot captured in a desktop CI smoke test. The Windows interface and details in newer alpha builds may differ.*
+
 **Connect to your private game network, copy the host’s virtual IP, and play.**
 
 LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-supported games over the internet. One person runs the server on a Linux VPS. Players install the desktop app, enter the server address, and provide a password only when the server owner requires one. There is no account and no website.
@@ -29,23 +33,15 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-1. **Server address:** Press **Enter** to accept the suggested public IP, or enter your VPS’s public IP or a DNS name pointing to it. Do not type `https://` here.
-2. **Player access:** At `Require a password for players? [Y/n]`, press **Enter** to set your own password and enter it twice, or type `n` for no password. Use passwordless mode only when access is restricted to people you trust.
-3. **In the app:** Copy the full **Player address** printed by setup, such as `https://203.0.113.10`. Paste it into LANORA and click **Connect to server** or **Connect to network**. Enter the player password only if asked. Do not change or remove a port printed in the address.
+Press **Enter** to use the suggested public IP, or type a public IP or domain without `https://`. Choose a player password, or type `n` only for access restricted to people you trust. In LANORA, paste the full **Player address**, including any port shown.
 
 **Ports 80/443 unavailable?** Use a [custom HTTPS port with an existing trusted certificate](docs/SELF_HOSTING.md#custom-https-port).
 
 [↻ Update the server](docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
 
-## Desktop preview
-
-![LANORA desktop first-launch screenshot on Linux](docs/screenshots/linux-first-launch.png)
-
-*Real Linux screenshot captured in a desktop CI smoke test. The Windows interface and details in newer alpha builds may differ.*
-
 ## Download and connect as a player
 
-These links point to the `v0.3.0-alpha.3` prerelease. Both installers are signed, and the release includes SHA-256 checksums and detached signatures. The app’s live updater manifest is published at the [updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json).
+These links point to the `v0.3.0-alpha.4` prerelease. Both installers are signed, and the release includes SHA-256 checksums and detached signatures. The app’s live updater manifest is published at the [updater manifest](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json).
 
 - **Windows 10/11 x64:** [Download the installer](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sig)
 - **Linux x64 (.deb):** [Download the .deb package](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sha256) · [Signature](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sig)

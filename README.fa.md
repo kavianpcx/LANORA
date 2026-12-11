@@ -3,6 +3,10 @@
 
 # LANORA
 
+![تصویر واقعی از پنجرهٔ لانورا هنگام اجرای نخست در لینوکس](docs/screenshots/linux-first-launch.png)
+
+*تصویر واقعی ثبت‌شده در تست اجرای دسکتاپ لینوکس است. ظاهر ویندوز و بعضی جزئیات نسخه‌های آلفای جدیدتر ممکن است متفاوت باشد.*
+
 **به شبکهٔ بازی وصل شو، آی‌پی مجازی میزبان را کپی کن و بازی کن.**
 
 LANORA برنامه‌ای متن‌باز و خودمیزبان برای بازی‌های دارای قابلیت LAN است. یک نفر سرور را روی VPS لینوکس اجرا می‌کند. بازیکنان برنامه را نصب می‌کنند، نشانی سرور را وارد می‌کنند و فقط اگر صاحب سرور لازم بداند رمز می‌زنند. حساب کاربری یا وب‌سایت لازم نیست.
@@ -29,23 +33,15 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-۱. **نشانی سرور:** برای تأیید IP عمومی پیشنهادی **Enter** بزنید یا IP عمومی VPS یا دامنه‌ای را که به آن وصل است وارد کنید. اینجا `https://` ننویسید.
-۲. **دسترسی بازیکن‌ها:** در پاسخ به `Require a password for players? [Y/n]`، **Enter** بزنید و رمز دلخواهتان را دو بار وارد کنید. برای حالت بدون رمز `n` بزنید. حالت بدون رمز فقط برای سروری مناسب است که دسترسی به آن محدود به افراد مورداعتماد است.
-۳. **داخل برنامه:** نشانی کامل **Player address** را از خروجی کپی کنید، مثلاً `https://203.0.113.10`. آن را در LANORA وارد کنید و **اتصال به سرور** یا **اتصال به شبکه** را بزنید. فقط اگر برنامه رمز خواست، آن را وارد کنید. اگر نشانی شمارهٔ پورت دارد، آن را هم عیناً کپی کنید.
+برای نشانی، **Enter** بزنید تا IP عمومی پیشنهادی انتخاب شود، یا IP عمومی یا دامنه را بدون `https://` وارد کنید. در مرحلهٔ رمز، **Enter** بزنید و رمز دلخواهتان را وارد کنید، یا برای شبکه‌ای محدود به افراد مورداعتماد `n` بزنید. نشانی کامل **Player address** را با شمارهٔ پورت (اگر دارد) در برنامه وارد کنید.
 
 **پورت‌های ۸۰ و ۴۴۳ در دسترس نیستند؟** با یک گواهی معتبرِ موجود، از [پورت دلخواه HTTPS](docs/SELF_HOSTING.md#custom-https-port) استفاده کنید.
 
 [↻ به‌روزرسانی سرور](docs/SELF_HOSTING.md#updating-an-existing-installation) · [رفع خطا و تغییر رمز](docs/SELF_HOSTING.md)
 
-## نمای نرم‌افزار
-
-![تصویر واقعی از پنجرهٔ لانورا هنگام اجرای نخست در لینوکس](docs/screenshots/linux-first-launch.png)
-
-*تصویر واقعی ثبت‌شده در تست اجرای دسکتاپ لینوکس است. ظاهر ویندوز و بعضی جزئیات نسخه‌های آلفای جدیدتر ممکن است متفاوت باشد.*
-
 ## دانلود و اتصال بازیکنان
 
-پیوندهای زیر به نسخهٔ آزمایشی `v0.3.0-alpha.3` اشاره می‌کنند. هر دو بسته امضا شده‌اند و checksum و امضاهای جداگانه در انتشار قرار دارند. مانیفست زندهٔ به‌روزرسانی برنامه در [اینجا](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json) منتشر شده است.
+پیوندهای زیر به نسخهٔ آزمایشی `v0.3.0-alpha.4` اشاره می‌کنند. هر دو بسته امضا شده‌اند و checksum و امضاهای جداگانه در انتشار قرار دارند. مانیفست زندهٔ به‌روزرسانی برنامه در [اینجا](https://raw.githubusercontent.com/kavianpcx/LANORA/release/0.2.x/updates/alpha/latest.json) منتشر شده است.
 
 - **ویندوز ۱۰/۱۱، x64:** [دانلود نصب‌کننده](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_x64-setup.exe.sig)
 - **لینوکس x64 (.deb):** [دانلود بستهٔ .deb](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb) · [SHA-256](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sha256) · [امضا](https://github.com/kavianpcx/LANORA/releases/download/v0.3.0-alpha.4/LANORA_0.3.0-alpha.4_amd64.deb.sig)
