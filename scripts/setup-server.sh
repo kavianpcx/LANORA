@@ -4,24 +4,58 @@ cd "$(dirname "$0")/.."
 if [[ ! -f docker-compose.yml || ! -f .env.example ]]; then echo 'Run this from a LANORA checkout.' >&2; exit 1; fi
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then echo 'Install Docker Engine and the Docker Compose plugin first: https://docs.docker.com/engine/install/' >&2; exit 1; fi
 if ! command -v openssl >/dev/null; then echo 'Install openssl first.' >&2; exit 1; fi
+fail() { echo "$*" >&2; exit 1; }
+port=443
+custom=0
+cert=''
+key=''
+while (($#)); do
+  (($# >= 2)) || fail "Missing value for $1"
+  case "$1" in
+    --https-port) port=$2; custom=1 ;;
+    --tls-cert) cert=$2 ;;
+    --tls-key) key=$2 ;;
+    *) fail "Unknown option: $1" ;;
+  esac
+  shift 2
+done
+if ((custom)); then
+  [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535 && port != 11010)) ||
+    fail 'Choose a TCP port from 1–65535, except 11010 (reserved for the relay).'
+  for path in "$cert" "$key"; do
+    [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && -f $path && -r $path ]] ||
+      fail 'Provide readable absolute PEM paths using --tls-cert and --tls-key (no spaces or special characters).'
+  done
+elif [[ -n $cert || -n $key ]]; then
+  fail 'Specify --https-port together with --tls-cert and --tls-key.'
+fi
+client_url() {
+  printf 'https://%s' "$1"
+  if [[ $2 != 443 ]]; then printf ':%s' "$2"; fi
+}
 verify_ip_https() {
   printf '%s\n' 'Waiting for the trusted HTTPS certificate and the LANORA API…'
-  local ready=0 attempt
+  local ready=0 attempt url
+  url="$(client_url "$1" "$2")"
   for ((attempt=0; attempt<12; attempt++)); do
-    if curl --noproxy '*' --proto '=https' --connect-to "$1:443:127.0.0.1:443" \
-        --connect-timeout 2 --max-time 3 -fsS -o /dev/null "https://$1/api/v1/health"; then
+    if curl --noproxy '*' --proto '=https' --connect-to "$1:$2:127.0.0.1:$2" \
+        --connect-timeout 2 --max-time 3 -fsS -o /dev/null "$url/api/v1/health"; then
       ready=1
       break
     fi
     sleep 3
   done
   if ((!ready)); then
-    printf '%s\n' 'HTTPS was not verified. Check inbound TCP 80/443 and docker compose logs caddy. Do not ignore certificate warnings.' >&2
+    printf '%s\n' 'HTTPS was not verified. Check the certificate, published HTTPS port, and docker compose logs caddy. Do not ignore certificate warnings.' >&2
     return 1
   fi
-  printf 'Player address (verified locally; test from another network): https://%s\n' "$1"
+  printf 'Player address (verified locally; test from another network): %s\n' "$url"
 }
 if [[ -e .env ]]; then
+  ((!custom)) || fail 'Existing .env left unchanged. Follow the README migration steps for an existing deployment.'
+  port="$(sed -n 's/^LANORA_HTTPS_PORT=//p' .env | head -n 1)"
+  port=${port:-443}
+  [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid LANORA_HTTPS_PORT in .env.'
   chmod 600 .env
   echo 'Existing .env found. Keeping its settings and starting the current services.'
   docker compose config --quiet >/dev/null
@@ -31,10 +65,10 @@ if [[ -e .env ]]; then
   printf '\nLANORA services started.\n'
   bash scripts/server.sh status || true
   if [[ "$public_host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-    if grep -qx 'LANORA_CADDY_CONFIG=Caddyfile.ip' .env; then
-      verify_ip_https "$public_host"
+    if grep -Eqx 'LANORA_CADDY_CONFIG=Caddyfile[.](ip|custom)' .env; then
+      verify_ip_https "$public_host" "$port"
     else
-      printf 'Players connect to: https://%s\n' "$public_host"
+      printf 'Players connect to: %s\n' "$(client_url "$public_host" "$port")"
     fi
   fi
   printf 'Check server status with: bash scripts/server.sh status\n'
@@ -42,10 +76,12 @@ if [[ -e .env ]]; then
 fi
 # Do not install a second public listener over a running Lanowatch/Caddy.
 if command -v ss >/dev/null; then
-  listening=$(ss -H -ltn '( sport = :80 or sport = :443 )') || exit 1
+  socket_filter='( sport = :80 or sport = :443 )'
+  if ((custom)); then socket_filter="( sport = :$port )"; fi
+  listening=$(ss -H -ltn "$socket_filter") || exit 1
   if [[ -n $listening ]]; then
-    echo 'TCP 80 or 443 is already in use. Nothing was stopped or changed. Use a separate VPS or free those ports before setup.' >&2
-    exit 1
+    if ((custom)); then fail "TCP port $port is already in use. Nothing was stopped or changed."; fi
+    fail 'TCP 80 or 443 is already in use. Nothing was stopped or changed. Use --https-port with a trusted certificate and key; see the README.'
   fi
 fi
 
@@ -95,7 +131,17 @@ elif ! is_dns_hostname "$host"; then
   echo 'Enter a public IPv4 or DNS hostname, not a private IP, URL, or path.' >&2
   exit 1
 fi
-printf 'Planned client URL: https://%s\n' "$host"
+if ((custom)); then
+  command -v curl >/dev/null || fail 'Install curl to verify HTTPS.'
+  identity_flag=-verify_hostname
+  if ((ip_https)); then identity_flag=-verify_ip; fi
+  openssl verify -purpose sslserver "$identity_flag" "$host" -untrusted "$cert" "$cert" >/dev/null ||
+    fail 'The PEM full chain must be trusted, current, and cover the public host.'
+  cert_pub="$(openssl x509 -in "$cert" -noout -pubkey)" || fail 'Invalid certificate.'
+  key_pub="$(openssl pkey -in "$key" -passin pass: -pubout)" || fail 'Invalid or encrypted private key.'
+  [[ -n $cert_pub && $cert_pub == "$key_pub" ]] || fail 'The TLS certificate and key do not match.'
+fi
+printf 'Planned client URL: %s\n' "$(client_url "$host" "$port")"
 while true; do
   read -r -p 'Require a password for players? [Y/n]: ' password_choice
   case "${password_choice,,}" in
@@ -116,7 +162,11 @@ sed -e "s/^LANORA_PUBLIC_HOST=.*/LANORA_PUBLIC_HOST=$host/" \
     -e "s/^LANORA_RELAY_SECRET=.*/LANORA_RELAY_SECRET=$relay_secret/" \
     -e "s|^LANORA_RELAY_PEER_URL=.*|LANORA_RELAY_PEER_URL=tcp://$host:11010|" \
     .env.example > .env
-if ((ip_https)); then printf '\nLANORA_CADDY_CONFIG=Caddyfile.ip\n' >> .env; fi
+if ((custom)); then
+  printf '\nCOMPOSE_FILE=docker-compose.yml:docker-compose.custom-tls.yml\nLANORA_CADDY_CONFIG=Caddyfile.custom\nLANORA_HTTPS_PORT=%s\nLANORA_TLS_CERT=%s\nLANORA_TLS_KEY=%s\n' "$port" "$cert" "$key" >> .env
+elif ((ip_https)); then
+  printf '\nLANORA_CADDY_CONFIG=Caddyfile.ip\n' >> .env
+fi
 unset admin_secret relay_secret
 if ! docker compose config --quiet >/dev/null 2>&1; then echo 'Compose configuration failed. Check .env.' >&2; exit 1; fi
 docker compose up -d --build
@@ -127,8 +177,8 @@ else
 fi
 printf '\nLANORA containers started. Current local service status:\n'
 bash scripts/server.sh status || true
-if ((ip_https)); then
-  verify_ip_https "$host"
+if ((ip_https || custom)); then
+  verify_ip_https "$host" "$port"
 else
   printf 'Player address (verify HTTPS from another network): https://%s\n' "$host"
 fi
@@ -137,6 +187,11 @@ if [[ "$require_player_password" == 0 ]]; then
 else
   printf 'Player password protection is enabled. Share your chosen password privately.\n'
 fi
-printf 'Open inbound TCP 80/443 and TCP/UDP 11010. Check health with:\n  curl -f https://%s/api/v1/health\n' "$host"
+if ((custom)); then
+  printf 'Allow inbound TCP %s and TCP/UDP 11010 for intended players.\n' "$port"
+else
+  printf 'Allow inbound TCP 80/443 and TCP/UDP 11010 for intended players.\n'
+fi
+printf 'Check health with:\n  curl -f %s/api/v1/health\n' "$(client_url "$host" "$port")"
 
 printf "Inspect local status with: bash scripts/server.sh status\n"

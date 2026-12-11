@@ -88,6 +88,28 @@ bash scripts/server.sh player-auth disable
 
 Every policy change deletes current API memberships and rotates the shared EasyTier network identity. Standard LANORA clients stop after the next rejected heartbeat and must connect again. A modified client can keep using an EasyTier secret already delivered to its running process, so ask all players to fully disconnect and rejoin. Administrator authentication and relay credentials are unchanged.
 
+## Custom HTTPS port
+
+If another service uses 80 or 443, use the same download command, then start LANORA with a free TCP port instead. This mode needs Compose 2.24.4 or later and an existing trusted TLS certificate for the exact DNS name or public IP you enter:
+
+```bash
+bash LANORA/scripts/setup-server.sh --https-port 8443 --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
+```
+
+Use the paths to your PEM full chain and unencrypted private key. Paste the full printed URL (for example, `https://games.example.org:8443`) into LANORA. Allow the chosen TCP port and TCP/UDP 11010 for intended players; 80/443 are not required in this mode. The relay keeps its own port 11010. This mode does not issue certificates or renew them. If renewal replaces the files, recreate Caddy to remount the new files. Do not disable certificate checking.
+
+**Already installed?** Back up `.env` securely and keep its existing host, player policy, relay and admin settings. Edit `.env` to set the following entries (replace any existing entry rather than duplicating it), then rerun the normal start command without flags:
+
+```dotenv
+COMPOSE_FILE=docker-compose.yml:docker-compose.custom-tls.yml
+LANORA_CADDY_CONFIG=Caddyfile.custom
+LANORA_HTTPS_PORT=8443
+LANORA_TLS_CERT=/path/to/fullchain.pem
+LANORA_TLS_KEY=/path/to/privkey.pem
+```
+
+If you need to revert, restore the original `.env` and rerun the normal start command. Do not remove the persistent volumes.
+
 ## Updating an existing installation
 
 If `.env` already exists, setup keeps its settings and does not ask the fresh-install questions. The database and Docker volumes are preserved. Existing alpha servers with `LANORA_SHARED_NETWORK_CODE` remain password-protected: the API migrates the code into the password hash and the setup/update command removes the old environment value after successful migration. Do not delete `.env` or the Docker volumes during an update.

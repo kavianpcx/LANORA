@@ -1,0 +1,13 @@
+{
+  auto_https disable_redirects
+}
+https://{$LANORA_PUBLIC_HOST}:443 {
+  tls /run/lanora/fullchain.pem /run/lanora/privkey.pem
+  encode zstd gzip
+  handle /api/* {
+    reverse_proxy api:{$LANORA_API_INTERNAL_PORT:8080} {
+      header_up X-Lanora-Client-IP {remote_host}
+    }
+  }
+  respond "LANORA API server" 200
+}

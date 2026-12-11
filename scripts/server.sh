@@ -133,7 +133,12 @@ case "$command_name" in
 
     public_host="$(sed -n 's/^LANORA_PUBLIC_HOST=//p' .env | head -n 1)"
     if [[ "$public_host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-      printf 'Public player URL: https://%s\n' "$public_host"
+      published_https="$(sed -n 's/^LANORA_HTTPS_PORT=//p' .env | head -n 1)"
+      url_suffix=''
+      if [[ $published_https =~ ^[1-9][0-9]{0,4}$ ]] && ((published_https <= 65535 && published_https != 443)); then
+        url_suffix=":$published_https"
+      fi
+      printf 'Public player URL: https://%s%s\n' "$public_host" "$url_suffix"
     else
       echo 'Public player URL: FAIL (LANORA_PUBLIC_HOST is invalid)'
       failed=1
@@ -214,7 +219,12 @@ case "$command_name" in
     fi
     public_host="$(sed -n 's/^LANORA_PUBLIC_HOST=//p' .env | head -n 1)"
     if [[ "$public_host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-      printf 'Configured player address: https://%s\n' "$public_host"
+      published_https="$(sed -n 's/^LANORA_HTTPS_PORT=//p' .env | head -n 1)"
+      url_suffix=''
+      if [[ $published_https =~ ^[1-9][0-9]{0,4}$ ]] && ((published_https <= 65535 && published_https != 443)); then
+        url_suffix=":$published_https"
+      fi
+      printf 'Configured player address: https://%s%s\n' "$public_host" "$url_suffix"
     else
       echo 'Configured player address: invalid LANORA_PUBLIC_HOST; edit .env'
       failed=1

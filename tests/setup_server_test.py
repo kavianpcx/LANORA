@@ -36,7 +36,7 @@ printf '192.0.2.1 via 10.1.0.1 dev eth0 src %s uid 1000\\n' "$ROUTE_IP"
 ''')
 
         self.fake("ss", """#!/bin/bash
-[[ ${BLOCK_PORTS:-0} == 1 ]] && echo 'LISTEN 0 4096 0.0.0.0:443'
+[[ ${BLOCK_PORTS:-0} == 1 && ( -z ${BLOCK_FILTER:-} || "$*" == *"$BLOCK_FILTER"* ) ]] && echo 'LISTEN 0 4096 0.0.0.0:443'
 exit 0
 """)
         self.fake("curl", """#!/bin/bash
@@ -48,11 +48,11 @@ exit 0
         executable.write_text(contents)
         executable.chmod(0o755)
 
-    def setup(self, hostname, route_ip, block_ports=False):
+    def setup(self, hostname, route_ip, block_ports=False, args=(), **extra_env):
         return subprocess.run(
-            ["bash", "LANORA/scripts/setup-server.sh"],
+            ["bash", "LANORA/scripts/setup-server.sh", *args],
             input=f"{hostname}\n\nstrong-test-password\nstrong-test-password\n",
-            cwd=self.root, env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports))},
+            cwd=self.root, env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports)), **extra_env},
             capture_output=True, text=True, timeout=10,
         )
 
@@ -96,6 +96,55 @@ exit 0
         result = self.setup("", "8.8.4.4", block_ports=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn("already in use", result.stderr)
+        self.assertFalse((self.checkout / ".env").exists())
+
+    def signed_tls(self):
+        def run(*args):
+            subprocess.run(["openssl", *args], cwd=self.root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        (self.root / "leaf.ext").write_text("subjectAltName=DNS:games.example.org,IP:8.8.4.4\nextendedKeyUsage=serverAuth\n")
+        run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Test Root",
+            "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", "ca.key", "-out", "ca.crt")
+        run("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=games.example.org",
+            "-keyout", "leaf.key", "-out", "leaf.csr")
+        run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial",
+            "-out", "leaf.crt", "-days", "1", "-extfile", "leaf.ext")
+        return ("--https-port", "8443", "--tls-cert", str(self.root / "leaf.crt"),
+                "--tls-key", str(self.root / "leaf.key"))
+
+    def test_custom_port_ignores_legacy_port_collision_and_persists_address(self):
+        args = self.signed_tls()
+        self.fake("curl", """#!/bin/bash
+[[ "$*" == *'--connect-to games.example.org:8443:127.0.0.1:8443'* &&
+   "$*" == *'https://games.example.org:8443/api/v1/health'* && "$*" != *'--insecure'* ]]
+""")
+        result = self.setup("games.example.org", "", True, args, SSL_CERT_FILE=str(self.root / "ca.crt"), BLOCK_FILTER=":443")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Player address (verified locally; test from another network): https://games.example.org:8443", result.stdout)
+        saved = (self.checkout / ".env").read_text()
+        self.assertIn("LANORA_RELAY_PEER_URL=tcp://games.example.org:11010", saved)
+        self.assertIn("LANORA_HTTPS_PORT=8443", saved)
+        result = self.setup("games.example.org", "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("https://games.example.org:8443", result.stdout)
+        self.assertEqual(saved, (self.checkout / ".env").read_text())
+
+    def test_custom_port_refuses_busy_port_bad_host_untrusted_cert_and_key_mismatch(self):
+        args = self.signed_tls()
+        ca = str(self.root / "ca.crt")
+        result = self.setup("games.example.org", "", True, args, SSL_CERT_FILE=ca, BLOCK_FILTER=":8443")
+        self.assertIn("8443 is already in use", result.stderr)
+        result = self.setup("wrong.example.org", "", False, args, SSL_CERT_FILE=ca)
+        self.assertIn("must be trusted", result.stderr)
+        result = self.setup("games.example.org", "", False, args)
+        self.assertIn("must be trusted", result.stderr)
+        result = self.setup("games.example.org", "", False, (*args[:-1], str(self.root / "ca.key")), SSL_CERT_FILE=ca)
+        self.assertIn("do not match", result.stderr)
+        self.assertFalse((self.checkout / ".env").exists())
+
+    def test_custom_port_rejects_the_relay_port(self):
+        result = self.setup("games.example.org", "", False, ("--https-port", "11010"))
+        self.assertIn("reserved for the relay", result.stderr)
         self.assertFalse((self.checkout / ".env").exists())
 
 if __name__ == "__main__":

@@ -1,0 +1,17 @@
+services:
+  caddy:
+    ports: !override
+      - "${LANORA_HTTPS_PORT}:443/tcp"
+    volumes:
+      - type: bind
+        source: ${LANORA_TLS_CERT}
+        target: /run/lanora/fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LANORA_TLS_KEY}
+        target: /run/lanora/privkey.pem
+        read_only: true
+        bind:
+          create_host_path: false
