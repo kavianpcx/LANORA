@@ -3,6 +3,10 @@
 
 # LANORA
 
+![LANORA Linux desktop first-launch screenshot](docs/screenshots/linux-first-launch.png)
+
+*Actual desktop screenshot from a Linux CI smoke test of an earlier alpha. The current Windows UI may differ.*
+
 **Connect to your friends’ LAN game network, share the host’s virtual IP, and play.**
 
 LANORA is an open-source, self-hosted virtual LAN app for games with LAN support. One person runs the server stack on a Linux VPS with Docker Compose. Players install the native desktop app, enter the server’s address, and enter a password only if the server asks for one. There is no account or hosted LANORA service.
@@ -31,17 +35,11 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-1. **Server address:** Press **Enter** to accept the suggested public IP, or enter your VPS’s public IP or a DNS name pointing to it. Do not type `https://` here.
-2. **Player access:** At `Require a password for players? [Y/n]`, press **Enter** to set your own password and enter it twice, or type `n` for no password. Use passwordless mode only when access is restricted to people you trust.
-3. **In the app:** Copy the full **Player address** printed by setup, such as `https://203.0.113.10`. Paste it into LANORA and click **Connect to server** or **Connect to network**. Enter the player password only if asked. Do not add a port.
+Press **Enter** to accept the suggested public IP, or enter a public IP or domain without `https://`. Choose a player password, or type `n` only if access is limited to people you trust. Paste the full **Player address** into LANORA, including any port shown.
 
-[↻ Update the server](docs/SELF_HOSTING.md#5-update-an-existing-server) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
+Ports 80/443 unavailable? [Use a custom HTTPS port](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#custom-https-port).
 
-## Desktop preview
-
-![LANORA Linux desktop first-launch screenshot](docs/screenshots/linux-first-launch.png)
-
-*Actual desktop screenshot from a Linux CI smoke test of an earlier alpha. The current Windows UI may differ.*
+[↻ Update the server](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
 
 ## Download LANORA
 
