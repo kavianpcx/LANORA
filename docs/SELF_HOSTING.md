@@ -17,28 +17,21 @@ Open inbound **TCP 80 and 443**, and **TCP and UDP 11010**, in both the VPS fire
 Open a terminal on the VPS and run:
 
 ~~~sh
-git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git
-cd LANORA
-bash scripts/setup-server.sh
+git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
+bash LANORA/scripts/setup-server.sh
 ~~~
 
-The first prompt asks for the domain:
-
-~~~text
-Domain pointed at this VPS (example: games.example.com):
-~~~
-
-Enter only the domain, without https://.
+The first prompt asks for the public IP or a domain pointed at the VPS. Press Enter to accept a detected public IP, or enter the public IP or domain without `https://`.
 
 On a fresh installation, the next prompt is:
 
 ~~~text
-Require a password for players? [Y/n]:
+Require a password for players? Type yes or no:
 ~~~
 
-Press Enter or type Yes to keep the default password protection. This is recommended for public VPS servers.
+Type `yes` to require a password (recommended for public VPS servers). There is no default: Enter alone asks again. Existing installations keep their current policy when restarted.
 
-The installer writes private administrator and relay secrets to .env, starts the containers, and then asks for the player password:
+The installer generates private administrator and relay credentials separately; neither is a player password. It starts the containers, then asks you to enter a player password that you choose:
 
 ~~~text
 Enter player password:
@@ -47,7 +40,7 @@ Confirm player password:
 
 The input is hidden. Use at least 12 characters and either 16 characters or three character types, with a maximum of 128 bytes. If the password is too weak or the confirmation differs, the script asks again. Players cannot join until the protected policy has been configured.
 
-If you type No at the policy prompt, the installer prints a warning before starting:
+If you type `no` at the policy prompt, the installer prints a warning before starting:
 
 ~~~text
 WARNING: anyone who can reach this server may join its shared gaming network.

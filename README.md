@@ -35,7 +35,7 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ```
 
-Press **Enter** to accept the suggested public IP, or enter a public IP or domain without `https://`. Choose a player password, or type `n` only if access is limited to people you trust. Paste the full **Player address** into LANORA, including any port shown.
+Press **Enter** to accept the suggested public IP, or enter a public IP or domain without `https://`. At **Require a password for players?**, type **yes** to enter your own password twice, or **no** to let anyone who can reach the server join. Enter alone does not choose for you. Restarting an existing installation keeps its player-access setting. Paste the full **Player address** into LANORA, including any port shown.
 
 Ports 80/443 unavailable? [Use a custom HTTPS port](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#custom-https-port).
 
