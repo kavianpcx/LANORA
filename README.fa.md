@@ -21,25 +21,44 @@ LANORA برنامه‌ای متن‌باز و خودمیزبان برای باز
 
 ## راه‌اندازی سرور LANORA
 
-روی VPS لینوکسی با [پیش‌نیازهای نصب‌شده](docs/SELF_HOSTING.md#1-prepare-your-vps)، این دو دستور را به‌ترتیب بزنید:
+هر دو دستور را روی VPS لینوکسی با همان حساب کاربری اجرا کنید. Git، OpenSSL، curl، Docker Engine و افزونه‌های Compose و Buildx لازم‌اند. مطمئن شوید همین کاربر اجازهٔ اجرای Docker را دارد. [پیش‌نیازهای VPS](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#1-prepare-the-vps)
 
-**۱. دانلود (فقط بار اول)**
+**۱. دانلود یا به‌روزرسانی امن**
 
 ```bash
-git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
+dir="${LANORA_DIR:-$HOME/LANORA}"; url=https://github.com/kavianpcx/LANORA.git
+if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+  git clone --branch release/0.2.x --depth 1 "$url" "$dir"
+elif [ ! -L "$dir" ] && [ -d "$dir/.git" ] &&
+  [ "$(git -C "$dir" config --local --get remote.origin.url)" = "$url" ] &&
+  [ "$(git -C "$dir" branch --show-current)" = release/0.2.x ] &&
+  git -C "$dir" diff --quiet HEAD --; then
+  git -C "$dir" fetch --no-tags "$url" refs/heads/release/0.2.x &&
+  git -C "$dir" merge-base --is-ancestor HEAD FETCH_HEAD &&
+  git -C "$dir" merge --ff-only FETCH_HEAD
+else
+  printf '%s\n' 'LANORA: existing folder left unchanged. Check its location, origin, branch and local edits.' >&2
+  false
+fi
 ```
+
+از هر پوشه‌ای اجرا کنید؛ مقصد پیش‌فرض `$HOME/LANORA` است. فقط نسخهٔ همان مخزن روی شاخهٔ درست و بدون تغییر محلی به‌روزرسانی می‌شود. پوشهٔ دیگر یا تغییرات محلی بازنویسی نمی‌شوند. اگر LANORA را جای دیگری نصب کرده‌اید، پیش از هر دو مرحله با `export LANORA_DIR=/absolute/path/to/your/LANORA` همان مسیر کامل را تعیین کنید. پوشه یا داده‌ها را جابه‌جا نکنید و نسخهٔ دوم نسازید. [راهنمای نصب موجود](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#updating-an-existing-installation)
 
 **۲. اجرای سرور**
 
 ```bash
-bash LANORA/scripts/setup-server.sh
+bash "${LANORA_DIR:-$HOME/LANORA}/scripts/setup-server.sh"
 ```
 
-برای IP پیشنهادی **Enter** بزنید یا IP عمومی یا دامنه را بدون `https://` وارد کنید. در مرحلهٔ رمز، **yes** بزنید و رمز دلخواهتان را دو بار وارد کنید، یا **no** بزنید تا هر کسی که به سرور دسترسی شبکه‌ای دارد بتواند وصل شود. Enter به‌تنهایی چیزی را انتخاب نمی‌کند. راه‌اندازی دوبارهٔ نصب موجود، تنظیم دسترسی بازیکنان را حفظ می‌کند. نشانی کامل **Player address** را با شمارهٔ پورت (اگر دارد) در برنامه وارد کنید.
+IP عمومی یا دامنه را بدون `https://` وارد کنید. برای نصب تازه، **yes** یعنی رمز دلخواهتان را دو بار وارد کنید؛ **no** یعنی هر کسی که به سرور دسترسی شبکه‌ای دارد می‌تواند وصل شود. Enter به‌تنهایی چیزی را انتخاب نمی‌کند. راه‌اندازی دوبارهٔ نصب موجود، تنظیم دسترسی و داده‌ها را حفظ می‌کند.
 
-پورت ۸۰ یا ۴۴۳ آزاد نیست؟ [راهنمای پورت دلخواه HTTPS](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#custom-https-port).
+- **HTTPS پیش‌فرض:** پورت‌های TCP ۸۰ و ۴۴۳ روی VPS باید آزاد و از اینترنت قابل‌دسترسی باشند. اگر `TCP 80 or 443 is already in use` دیدید، نصب‌کننده هیچ‌کدام از سرویس‌های دیگر را تغییر نداده است.
+- **HTTPS با پورت دلخواه:** [یک پورت آزاد انتخاب کنید](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#custom-https-port). این حالت به Compose نسخهٔ ۲٫۲۴٫۴ یا جدیدتر و گواهی معتبر برای همان IP یا دامنه نیاز دارد. گزینه‌های راهنما را به همان مسیر دستور مرحلهٔ ۲ اضافه کنید. ۸۴۴۳ فقط مثال است؛ پورت‌های ۸۰ و ۴۴۳ در این حالت لازم نیستند.
+- **بازی از اینترنت:** رلهٔ EasyTier همچنان به TCP و UDP پورت ۱۱۰۱۰ نیاز دارد. نشانی کامل **Player address** را همراه پورت (اگر دارد) در برنامه وارد کنید. بالا آمدن محلی سرور به‌تنهایی باز بودن فایروال، درستی TLS یا دسترسی به رله از اینترنت را تأیید نمی‌کند.
 
-[↻ به‌روزرسانی سرور](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#updating-an-existing-installation) · [رفع خطا و تغییر رمز](docs/SELF_HOSTING.md)
+**اگر خطا دیدید:** خطای Docker، Compose یا Buildx یا نداشتن مجوز را برای همان حساب VPS رفع کنید. اگر بعد از `LANORA containers started` خطای `HTTPS was not verified` دیده شد، گواهی، پورت و گزارش Caddy را بررسی کنید؛ ممکن است کانتینرها از قبل بالا آمده باشند. فایل `.env` و والیوم‌های Docker را حذف نکنید.
+
+[راهنمای راه‌اندازی و رفع خطا](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md)
 
 ## دانلود LANORA
 
