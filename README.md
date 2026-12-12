@@ -45,14 +45,14 @@ This uses `$HOME/LANORA` from any working directory. It only fast-forwards the c
 **2. Start the server**
 
 ```bash
-bash "${LANORA_DIR:-$HOME/LANORA}/scripts/setup-server.sh"
+LANORA_SHOW_PLAYER_PASSWORD=1 bash "${LANORA_DIR:-$HOME/LANORA}/scripts/setup-server.sh"
 ```
 
-Enter the public IP or DNS name without `https://`. For a new installation, type **yes** to enter your own password twice, or **no** to let anyone who can reach the server join. Enter alone does not choose for you. An existing installation keeps its access settings and data.
+Enter the public IP or DNS name without `https://`. On a new installation, type **yes** to choose your own password (at least 12 characters). The first entry is visible so you can copy it; confirmation is hidden. Use a private, unrecorded terminal, or omit `LANORA_SHOW_PLAYER_PASSWORD=1` to hide both entries. Type **no** to allow anyone who can reach the server to join without a password. Enter alone does not choose for you. An existing installation keeps its access settings and data.
 
 - **Default HTTPS:** TCP 80/443 must be free on the VPS and reachable from outside for the normal HTTPS setup. If you see `TCP 80 or 443 is already in use`, the installer has not changed either service.
 - **Custom HTTPS:** [Start on a free TCP port you choose](docs/SELF_HOSTING.md#custom-https-port) with Compose 2.24.4+ and a trusted certificate for the exact IP/DNS name. Use the same script path as in step 2 with the guide's options; 8443 is only an example. This mode does not require 80/443.
-- **Playing online:** The EasyTier relay still needs TCP and UDP 11010. Paste the complete **Player address** into LANORA, including any port shown. A local start does not prove that the firewall, TLS, or relay works from another network.
+- **Playing online:** The EasyTier relay still needs TCP and UDP 11010. When setup finishes, copy the complete **Player address** (or **Players connect to** line) into LANORA, including any port shown. A local start does not prove that the firewall, TLS, or relay works from another network.
 
 **If startup reports an error:** For Docker/Compose/Buildx or permission errors, fix the prerequisite for the same VPS user. If `HTTPS was not verified` follows `LANORA containers started`, check the certificate, chosen port and Caddy logs: the containers may already be running. Do not delete `.env` or the Docker volumes.
 

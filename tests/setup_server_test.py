@@ -84,6 +84,20 @@ exit 0
         self.assertNotIn("Player password protection is enabled", result.stdout)
         self.assertIn("LANORA_SHARED_NETWORK_CODE=\n", (self.checkout / ".env").read_text())
 
+    def test_visible_password_opt_in_never_echoes_piped_input(self):
+        result = self.setup("games.example.org", "", LANORA_SHOW_PLAYER_PASSWORD="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("strong-test-password", result.stdout + result.stderr)
+        self.assertNotIn("first password entry is visible", result.stdout + result.stderr)
+        self.assertIn("Player address (verify HTTPS from another network): https://games.example.org", result.stdout)
+
+    def test_eof_during_password_confirmation_does_not_set_password(self):
+        result = self.setup("games.example.org", "", answers="yes\nstrong-test-password\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Password confirmation ended. No player password was changed.", result.stderr)
+        self.assertNotIn("Player password protection is enabled", result.stdout)
+        self.assertNotIn("strong-test-password", result.stdout + result.stderr)
+
     def test_mixed_case_explicit_no_and_restart_preserve_policy(self):
         result = self.setup("games.example.org", "", answers="nO\n")
         self.assertEqual(result.returncode, 0, result.stderr)

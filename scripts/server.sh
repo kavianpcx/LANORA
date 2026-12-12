@@ -63,11 +63,29 @@ migrate_legacy_player_code() {
 }
 
 set_player_password() {
-  local first confirm result
+  local first confirm result visible=0
+  if [[ ${LANORA_SHOW_PLAYER_PASSWORD:-0} == 1 && -t 0 && -t 1 && -t 2 ]]; then
+    visible=1
+    printf '%s\n' 'The first password entry is visible so you can copy it. Use a private terminal without screen sharing or recording.' >&2
+  fi
   while true; do
-    IFS= read -r -s -p 'Enter player password: ' first
-    printf '\n'
-    IFS= read -r -s -p 'Confirm player password: ' confirm
+    if ((visible)); then
+      if ! IFS= read -r -p 'Enter player password (visible): ' first; then
+        echo 'Password entry ended. No player password was changed.' >&2
+        return 1
+      fi
+    else
+      if ! IFS= read -r -s -p 'Enter player password: ' first; then
+        echo 'Password entry ended. No player password was changed.' >&2
+        return 1
+      fi
+      printf '\n'
+    fi
+    if ! IFS= read -r -s -p 'Confirm player password: ' confirm; then
+      unset first
+      echo 'Password confirmation ended. No player password was changed.' >&2
+      return 1
+    fi
     printf '\n'
     if [[ "$first" != "$confirm" ]]; then
       unset first confirm
