@@ -19,25 +19,44 @@ LANORA is an open-source, self-hosted virtual LAN app for friends playing LAN-su
 
 ## Start the LANORA server
 
-On your Linux VPS, [install the prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps), then run these two commands in order:
+On the Linux VPS, use the same user for both commands. Install Git, OpenSSL, curl, Docker Engine, and the Docker Compose and Buildx plugins; make sure your user can run Docker. See [VPS prerequisites](docs/SELF_HOSTING.md#1-prepare-the-vps).
 
-**1. Download (first time only)**
+**1. Download or safely update**
 
 ```bash
-git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
+dir="${LANORA_DIR:-$HOME/LANORA}"; url=https://github.com/kavianpcx/LANORA.git
+if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+  git clone --branch release/0.2.x --depth 1 "$url" "$dir"
+elif [ ! -L "$dir" ] && [ -d "$dir/.git" ] &&
+  [ "$(git -C "$dir" config --local --get remote.origin.url)" = "$url" ] &&
+  [ "$(git -C "$dir" branch --show-current)" = release/0.2.x ] &&
+  git -C "$dir" diff --quiet HEAD --; then
+  git -C "$dir" fetch --no-tags "$url" refs/heads/release/0.2.x &&
+  git -C "$dir" merge-base --is-ancestor HEAD FETCH_HEAD &&
+  git -C "$dir" merge --ff-only FETCH_HEAD
+else
+  printf '%s\n' 'LANORA: existing folder left unchanged. Check its location, origin, branch and local edits.' >&2
+  false
+fi
 ```
+
+This uses `$HOME/LANORA` from any working directory. It only fast-forwards the clean, matching GitHub checkout. It does not replace another folder or reset local work. Already installed elsewhere? Set `export LANORA_DIR=/absolute/path/to/your/LANORA` to that existing folder before running both steps; do not make a second copy or move your data. See [updating an existing installation](docs/SELF_HOSTING.md#updating-an-existing-installation).
 
 **2. Start the server**
 
 ```bash
-bash LANORA/scripts/setup-server.sh
+bash "${LANORA_DIR:-$HOME/LANORA}/scripts/setup-server.sh"
 ```
 
-Press **Enter** to use the suggested public IP, or type a public IP or domain without `https://`. At **Require a password for players?**, type **yes** to enter your own password twice, or **no** to let anyone who can reach the server join. Enter alone does not choose for you. Restarting an existing installation keeps its player-access setting. In LANORA, paste the full **Player address**, including any port shown.
+Enter the public IP or DNS name without `https://`. For a new installation, type **yes** to enter your own password twice, or **no** to let anyone who can reach the server join. Enter alone does not choose for you. An existing installation keeps its access settings and data.
 
-**Ports 80/443 unavailable?** Use a [custom HTTPS port with an existing trusted certificate](docs/SELF_HOSTING.md#custom-https-port).
+- **Default HTTPS:** TCP 80/443 must be free on the VPS and reachable from outside for the normal HTTPS setup. If you see `TCP 80 or 443 is already in use`, the installer has not changed either service.
+- **Custom HTTPS:** [Start on a free TCP port you choose](docs/SELF_HOSTING.md#custom-https-port) with Compose 2.24.4+ and a trusted certificate for the exact IP/DNS name. Use the same script path as in step 2 with the guide's options; 8443 is only an example. This mode does not require 80/443.
+- **Playing online:** The EasyTier relay still needs TCP and UDP 11010. Paste the complete **Player address** into LANORA, including any port shown. A local start does not prove that the firewall, TLS, or relay works from another network.
 
-[↻ Update the server](docs/SELF_HOSTING.md#updating-an-existing-installation) · [Troubleshooting and password changes](docs/SELF_HOSTING.md)
+**If startup reports an error:** For Docker/Compose/Buildx or permission errors, fix the prerequisite for the same VPS user. If `HTTPS was not verified` follows `LANORA containers started`, check the certificate, chosen port and Caddy logs: the containers may already be running. Do not delete `.env` or the Docker volumes.
+
+[Server setup and troubleshooting](docs/SELF_HOSTING.md)
 
 ## Download and connect as a player
 
