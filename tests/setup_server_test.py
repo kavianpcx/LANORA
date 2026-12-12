@@ -48,10 +48,10 @@ exit 0
         executable.write_text(contents)
         executable.chmod(0o755)
 
-    def setup(self, hostname, route_ip, block_ports=False, args=(), **extra_env):
+    def setup(self, hostname, route_ip, block_ports=False, args=(), *, answers="yes\nstrong-test-password\nstrong-test-password\n", **extra_env):
         return subprocess.run(
             ["bash", "LANORA/scripts/setup-server.sh", *args],
-            input=f"{hostname}\n\nstrong-test-password\nstrong-test-password\n",
+            input=f"{hostname}\n{answers}",
             cwd=self.root, env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports)), **extra_env},
             capture_output=True, text=True, timeout=10,
         )
@@ -67,6 +67,34 @@ exit 0
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
         self.assertIn("LANORA_RELAY_PEER_URL=tcp://games.example.org:11010", env.read_text())
         self.assertNotIn("10.1.0.5", env.read_text())
+
+    def test_empty_or_invalid_choice_is_not_implicit_yes(self):
+        result = self.setup("games.example.org", "", answers="\nmaybe\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count("Require a password"), 3)
+        self.assertIn("there is no default", result.stderr)
+        self.assertIn("before starting LANORA", result.stderr)
+        self.assertFalse((self.checkout / ".env").exists())
+
+    def test_yes_cannot_turn_an_empty_password_into_a_generated_password(self):
+        result = self.setup("games.example.org", "", answers="yes\n\n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("The password cannot be empty.", result.stderr)
+        self.assertIn("The player password was not set.", result.stderr)
+        self.assertNotIn("Player password protection is enabled", result.stdout)
+        self.assertIn("LANORA_SHARED_NETWORK_CODE=\n", (self.checkout / ".env").read_text())
+
+    def test_mixed_case_explicit_no_and_restart_preserve_policy(self):
+        result = self.setup("games.example.org", "", answers="nO\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Password protection is disabled".lower(), result.stdout.lower())
+        env = self.checkout / ".env"
+        previous = env.read_bytes()
+        result = self.setup("", "", answers="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Require a password", result.stderr)
+        self.assertIn("Player access is kept", result.stdout)
+        self.assertEqual(env.read_bytes(), previous)
 
     def test_no_route_has_manual_fallback(self):
         result = self.setup("games.example.org", "")

@@ -220,9 +220,9 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertIn('setup-server.sh', result.stdout)
 
-    def test_fresh_setup_defaults_to_protected_and_allows_passwordless_choice(self):
+    def test_fresh_setup_explicitly_accepts_protected_or_passwordless_choice(self):
         root, result, calls = self.setup_server(
-            'games.example.org\n\nStrongPassword9!Word\nStrongPassword9!Word\n'
+            'games.example.org\nyes\nStrongPassword9!Word\nStrongPassword9!Word\n'
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('password protection is enabled', result.stdout)

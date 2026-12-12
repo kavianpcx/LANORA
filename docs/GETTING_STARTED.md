@@ -11,7 +11,7 @@ bash scripts/setup-server.sh
 bash scripts/server.sh status
 ~~~
 
-On a fresh installation, setup asks whether players must enter a password. **Yes** is selected by default and recommended for public servers; **No** permits anyone who can reach the server to join. Share the configured HTTPS address with players and share a password privately only when protection is enabled. Verify external reachability using curl from a different network. Full instructions are in [Self-hosting](SELF_HOSTING.md).
+On a fresh installation, setup asks whether players must enter a password. Type **yes** to set your own password (recommended for public servers) or **no** to allow anyone who can reach the server to join. Enter alone makes no selection. Share the configured HTTPS address with players and share a password privately only when protection is enabled. Verify external reachability using curl from a different network. Full instructions are in [Self-hosting](SELF_HOSTING.md).
 
 ## Player
 

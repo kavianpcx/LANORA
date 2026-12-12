@@ -58,6 +58,7 @@ if [[ -e .env ]]; then
   [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid LANORA_HTTPS_PORT in .env.'
   chmod 600 .env
   echo 'Existing .env found. Keeping its settings and starting the current services.'
+  echo 'Player access is kept. To set a new password, from the LANORA directory run: bash scripts/server.sh player-auth change'
   docker compose config --quiet >/dev/null
   docker compose up -d --build
   bash scripts/server.sh migrate-legacy-player-code
@@ -143,17 +144,21 @@ if ((custom)); then
 fi
 printf 'Planned client URL: %s\n' "$(client_url "$host" "$port")"
 while true; do
-  read -r -p 'Require a password for players? [Y/n]: ' password_choice
+  printf '%s' 'Require a password for players? Type yes or no: ' >&2
+  if ! read -r password_choice; then
+    fail 'No player-password choice was entered. Setup stopped before starting LANORA.'
+  fi
   case "${password_choice,,}" in
-    ''|y|yes) require_player_password=1; break ;;
+    y|yes) require_player_password=1; break ;;
     n|no) require_player_password=0; break ;;
-    *) echo 'Choose Yes or No.' ;;
+    *) echo 'Enter yes or no; there is no default.' >&2 ;;
   esac
 done
 if [[ "$require_player_password" == 0 ]]; then
   echo 'WARNING: anyone who can reach this server may join its shared gaming network.'
   echo 'Passwordless player access does not change administrator or EasyTier relay security.'
 fi
+echo 'Generating internal administrator and relay credentials, not a player password.'
 admin_secret="$(openssl rand -hex 32)"
 relay_secret="$(openssl rand -hex 32)"
 umask 077
@@ -171,7 +176,7 @@ unset admin_secret relay_secret
 if ! docker compose config --quiet >/dev/null 2>&1; then echo 'Compose configuration failed. Check .env.' >&2; exit 1; fi
 docker compose up -d --build
 if [[ "$require_player_password" == 1 ]]; then
-  bash scripts/server.sh player-auth enable
+  bash scripts/server.sh player-auth enable || fail 'The player password was not set. From the LANORA directory retry with: bash scripts/server.sh player-auth enable'
 else
   bash scripts/server.sh player-auth disable
 fi

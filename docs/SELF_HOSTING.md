@@ -18,9 +18,8 @@ Keep API port 8080 private. Do not expose it directly to the internet.
 Run these commands on the VPS:
 
 ~~~sh
-git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git
-cd LANORA
-bash scripts/setup-server.sh
+git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.git
+bash LANORA/scripts/setup-server.sh
 ~~~
 
 The installer asks for the domain pointed at the VPS. Enter it without `https://`, for example `games.example.com`.
@@ -28,10 +27,10 @@ The installer asks for the domain pointed at the VPS. Enter it without `https://
 On a fresh installation, it then asks:
 
 ~~~text
-Require a password for players? [Y/n]:
+Require a password for players? Type yes or no:
 ~~~
 
-Press Enter or type `yes` to require a password. This is the default and is recommended for public servers. The installer starts the services, then asks for the password twice:
+Type `yes` to require a password (recommended for public servers). There is no default: Enter alone asks again. The installer starts the services, then asks for the password twice:
 
 ~~~text
 Enter player password:
@@ -40,7 +39,7 @@ Confirm player password:
 
 Input stays hidden while you type. Passwords need at least 12 characters and either 16 characters or three character types (lowercase, uppercase, digits, symbols), with a maximum of 128 bytes. LANORA stores a PBKDF2-SHA256 password hash; it does not print or save the plain password in `.env`.
 
-Type `no` to allow passwordless player joins. The installer warns that anyone who can reach the server may join its shared gaming network. This choice affects player access only; administrator authentication and EasyTier relay credentials remain protected.
+Type `no` to allow passwordless player joins. The installer warns that anyone who can reach the server may join its shared gaming network. This choice affects player access only; the installer generates administrator and EasyTier relay credentials separately, and neither is a player password.
 
 At the end, the installer shows the service status and a player address such as:
 
