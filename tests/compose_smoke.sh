@@ -20,11 +20,11 @@ wait_api() {
 }
 wait_api
 bash scripts/server.sh status
-created=$(docker compose exec -T caddy wget -qO- --header='Content-Type: application/json' --post-data='{"name":"Persistence test","username":"Host"}' http://api:8080/api/v1/rooms)
+created=$(docker compose exec -T caddy env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY wget -qO- --header='Content-Type: application/json' --post-data='{"name":"Persistence test","username":"Host"}' http://api:8080/api/v1/rooms)
 room_id=$(printf '%s' "$created" | python3 -c 'import sys,json;print(json.load(sys.stdin)["roomId"])')
 bash scripts/server.sh restart
 wait_api
-docker compose exec -T caddy wget -qO- http://api:8080/api/v1/rooms | python3 -c 'import json,sys;assert any(r["id"]==sys.argv[1] for r in json.load(sys.stdin)["rooms"])' "$room_id"
+docker compose exec -T caddy env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY wget -qO- http://api:8080/api/v1/rooms | python3 -c 'import json,sys;assert any(r["id"]==sys.argv[1] for r in json.load(sys.stdin)["rooms"])' "$room_id"
 bash scripts/server.sh logs >/dev/null
 bash scripts/server.sh stop
 docker compose up -d

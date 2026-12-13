@@ -228,7 +228,7 @@ case "$command_name" in
       [[ "$health_state" != unhealthy ]] || failed=1
       docker inspect --format '{{.State.Status}}; health={{if .State.Health}}{{.State.Health.Status}}{{else}}not configured{{end}}' "$id"
     done
-    if docker compose exec -T caddy wget -q -T 5 -O /dev/null http://api:8080/api/v1/health; then echo 'Local API: responds successfully'; else echo 'Local API: FAILED. Run server.sh logs and check api container.'; failed=1; fi
+    if docker compose exec -T api /lanora-api healthcheck; then echo 'Local API: responds successfully'; else echo 'Local API: FAILED. Run server.sh logs and check api container.'; failed=1; fi
     if policy_output="$(player_auth_cli status 2>/dev/null)"; then
       printf '%s\n' "$policy_output"
     else

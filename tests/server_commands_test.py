@@ -30,7 +30,6 @@ case "$*" in
  'compose version') [[ "${FAIL_AT:-}" != compose ]]; exit $?;;
  'info') [[ "${FAIL_AT:-}" != daemon ]]; exit $?;;
  'compose config --quiet') [[ "${FAIL_AT:-}" != config ]]; exit $?;;
- 'compose exec -T caddy wget '*) [[ "${FAIL_AT:-}" != health ]]; exit $?;;
  'compose exec -T api /lanora-api healthcheck') [[ "${FAIL_AT:-}" != health ]]; exit $?;;
  'compose exec -T api /lanora-api admin-summary')
    [[ "${FAIL_AT:-}" != summary ]] || exit 1
@@ -96,7 +95,6 @@ esac
 printf '%s\\n' "$*" >> "$CALLS"
 case "$*" in
  'compose version'|'info'|'compose config --quiet'|'compose up -d --build'|'compose up -d api'|'compose restart'|'compose stop') exit 0;;
- 'compose exec -T caddy wget '*) exit 0;;
  'compose exec -T api /lanora-api player-auth status')
    if [[ -f "$POLICY_FILE" ]]; then cat "$POLICY_FILE"; else echo 'Player password: required'; fi;;
  'compose exec -T api /lanora-api player-auth set')

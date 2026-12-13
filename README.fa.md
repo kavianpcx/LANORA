@@ -21,26 +21,13 @@ LANORA برنامه‌ای متن‌باز و خودمیزبان برای باز
 
 هر دو دستور را روی VPS لینوکسی با همان حساب کاربری اجرا کنید. Git، OpenSSL، curl، Docker Engine و افزونه‌های Compose و Buildx لازم‌اند. مطمئن شوید همین کاربر اجازهٔ اجرای Docker را دارد. [پیش‌نیازهای VPS](docs/SELF_HOSTING.md#1-prepare-the-vps)
 
-**۱. دانلود یا به‌روزرسانی امن**
+**۱. دانلود سرور**
 
 ```bash
-dir="${LANORA_DIR:-$HOME/LANORA}"; url=https://github.com/kavianpcx/LANORA.git
-if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
-  git clone --branch release/0.2.x --depth 1 "$url" "$dir"
-elif [ ! -L "$dir" ] && [ -d "$dir/.git" ] &&
-  [ "$(git -C "$dir" config --local --get remote.origin.url)" = "$url" ] &&
-  [ "$(git -C "$dir" branch --show-current)" = release/0.2.x ] &&
-  git -C "$dir" diff --quiet HEAD --; then
-  git -C "$dir" fetch --no-tags "$url" refs/heads/release/0.2.x &&
-  git -C "$dir" merge-base --is-ancestor HEAD FETCH_HEAD &&
-  git -C "$dir" merge --ff-only FETCH_HEAD
-else
-  printf '%s\n' 'LANORA: existing folder left unchanged. Check its location, origin, branch and local edits.' >&2
-  false
-fi
+git clone --depth 1 --branch release/0.2.x https://github.com/kavianpcx/LANORA.git "$HOME/LANORA"
 ```
 
-از هر پوشه‌ای اجرا کنید؛ مقصد پیش‌فرض `$HOME/LANORA` است. فقط نسخهٔ همان مخزن روی شاخهٔ درست و بدون تغییر محلی به‌روزرسانی می‌شود. پوشهٔ دیگر یا تغییرات محلی بازنویسی نمی‌شوند. اگر LANORA را جای دیگری نصب کرده‌اید، پیش از هر دو مرحله با `export LANORA_DIR=/absolute/path/to/your/LANORA` همان مسیر کامل را تعیین کنید. پوشه یا داده‌ها را جابه‌جا نکنید و نسخهٔ دوم نسازید. [راهنمای نصب موجود](docs/SELF_HOSTING.md#updating-an-existing-installation)
+برای checkout موجود و بدون تغییر محلی، با دستور `git -C "$HOME/LANORA" pull --ff-only origin release/0.2.x` به‌روزرسانی کنید. این کار فایل `.env` یا volumeهای Docker را جایگزین نمی‌کند. اگر مخزن جای دیگری است، همان مسیر را در هر دو دستور بعدی به‌کار ببرید. [راهنمای نصب موجود](docs/SELF_HOSTING.md#updating-an-existing-installation)
 
 **۲. اجرای سرور**
 
