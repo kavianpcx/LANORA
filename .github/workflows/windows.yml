@@ -336,7 +336,10 @@ jobs:
         with:
           name: lanora-windows-x64-updater-signature
           path: dist/windows-signature
-      - name: Verify package checksums and unused tag
+      - name: Verify package checksums and release eligibility
+        id: release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           (cd dist/windows && sha256sum --check ./*.sha256)
@@ -350,15 +353,18 @@ jobs:
           tag="v$version"
           notes="docs/releases/$version.md"
           test -s "$notes"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "LANORA $version is already released; skipping duplicate publication."
+            exit 0
+          fi
           if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
             echo "Refusing to overwrite existing tag $tag"
             exit 1
           fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing release $tag"
-            exit 1
-          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
       - name: Verify Tauri updater signatures
+        if: steps.release_check.outputs.release == 'true'
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: |
@@ -379,6 +385,7 @@ jobs:
           minisign -Vm "$windows_installer" -x "$windows_signature_decoded" -p "$RUNNER_TEMP/lanora-updater.pub"
           minisign -Vm "$linux_package" -x "$linux_signature_decoded" -p "$RUNNER_TEMP/lanora-updater.pub"
       - name: Generate updater manifest from signed artifacts
+        if: steps.release_check.outputs.release == 'true'
         run: |
           version="$(node -p "require('./apps/desktop/package.json').version")"
           installer="$(find dist/windows -maxdepth 1 -type f -name '*.exe' -print -quit)"
@@ -399,6 +406,7 @@ jobs:
           (cd dist && sha256sum latest.json > latest.json.sha256)
           (cd dist && sha256sum --check latest.json.sha256)
       - name: Publish prerelease
+        if: steps.release_check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -412,6 +420,7 @@ jobs:
             --title "LANORA $version" \
             --notes-file "docs/releases/$version.md"
       - name: Publish stable updater manifest
+        if: steps.release_check.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
