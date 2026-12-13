@@ -23,26 +23,13 @@ LANORA is an open-source, self-hosted virtual LAN app for games with LAN support
 
 On the Linux VPS, use the same user for both commands. Install Git, OpenSSL, curl, Docker Engine, and the Docker Compose and Buildx plugins; make sure your user can run Docker. See [VPS prerequisites](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#1-prepare-the-vps).
 
-**1. Download or safely update**
+**1. Download the server**
 
 ```bash
-dir="${LANORA_DIR:-$HOME/LANORA}"; url=https://github.com/kavianpcx/LANORA.git
-if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
-  git clone --branch release/0.2.x --depth 1 "$url" "$dir"
-elif [ ! -L "$dir" ] && [ -d "$dir/.git" ] &&
-  [ "$(git -C "$dir" config --local --get remote.origin.url)" = "$url" ] &&
-  [ "$(git -C "$dir" branch --show-current)" = release/0.2.x ] &&
-  git -C "$dir" diff --quiet HEAD --; then
-  git -C "$dir" fetch --no-tags "$url" refs/heads/release/0.2.x &&
-  git -C "$dir" merge-base --is-ancestor HEAD FETCH_HEAD &&
-  git -C "$dir" merge --ff-only FETCH_HEAD
-else
-  printf '%s\n' 'LANORA: existing folder left unchanged. Check its location, origin, branch and local edits.' >&2
-  false
-fi
+git clone --depth 1 --branch release/0.2.x https://github.com/kavianpcx/LANORA.git "$HOME/LANORA"
 ```
 
-This uses `$HOME/LANORA` from any working directory. It only fast-forwards the clean, matching GitHub checkout. It does not replace another folder or reset local work. Already installed elsewhere? Set `export LANORA_DIR=/absolute/path/to/your/LANORA` to that existing folder before running both steps; do not make a second copy or move your data. See [updating an existing installation](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#updating-an-existing-installation).
+For an existing clean checkout, update it with `git -C "$HOME/LANORA" pull --ff-only origin release/0.2.x`. This does not replace `.env` or Docker volumes. If the checkout is elsewhere, use that same path in both commands below. See [updating an existing installation](https://github.com/kavianpcx/LANORA/blob/release/0.2.x/docs/SELF_HOSTING.md#updating-an-existing-installation).
 
 **2. Start the server**
 
