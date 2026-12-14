@@ -5,29 +5,29 @@ if [[ ! -f docker-compose.yml || ! -f .env.example ]]; then echo 'Run this from 
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then echo 'Install Docker Engine and the Docker Compose plugin first: https://docs.docker.com/engine/install/' >&2; exit 1; fi
 if ! command -v openssl >/dev/null; then echo 'Install openssl first.' >&2; exit 1; fi
 fail() { echo "$*" >&2; exit 1; }
-port=443
-custom=0
+port=${LANORA_HTTPS_PORT:-${PORT:-}}
+setup_options=0
+custom_tls=0
 cert=''
 key=''
 while (($#)); do
   (($# >= 2)) || fail "Missing value for $1"
   case "$1" in
-    --https-port) port=$2; custom=1 ;;
-    --tls-cert) cert=$2 ;;
-    --tls-key) key=$2 ;;
+    --https-port) port=$2; setup_options=1 ;;
+    --tls-cert) cert=$2; setup_options=1 ;;
+    --tls-key) key=$2; setup_options=1 ;;
     *) fail "Unknown option: $1" ;;
   esac
   shift 2
 done
-if ((custom)); then
-  [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535 && port != 11010)) ||
-    fail 'Choose a TCP port from 1–65535, except 11010 (reserved for the relay).'
+if [[ -n $cert && -n $key ]]; then
+  custom_tls=1
   for path in "$cert" "$key"; do
     [[ $path =~ ^/[a-zA-Z0-9_./-]+$ && -f $path && -r $path ]] ||
       fail 'Provide readable absolute PEM paths using --tls-cert and --tls-key (no spaces or special characters).'
   done
 elif [[ -n $cert || -n $key ]]; then
-  fail 'Specify --https-port together with --tls-cert and --tls-key.'
+  fail 'Provide both --tls-cert and --tls-key.'
 fi
 client_url() {
   printf 'https://%s' "$1"
@@ -52,7 +52,7 @@ verify_ip_https() {
   printf 'Player address (verified locally; test from another network): %s\n' "$url"
 }
 if [[ -e .env ]]; then
-  ((!custom)) || fail 'Existing .env left unchanged. Follow the README migration steps for an existing deployment.'
+  ((setup_options == 0)) || fail 'Existing .env left unchanged. Follow the README migration steps for an existing deployment.'
   port="$(sed -n 's/^LANORA_HTTPS_PORT=//p' .env | head -n 1)"
   port=${port:-443}
   [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid LANORA_HTTPS_PORT in .env.'
@@ -66,7 +66,7 @@ if [[ -e .env ]]; then
   printf '\nLANORA services started.\n'
   bash scripts/server.sh status || true
   if [[ "$public_host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-    if grep -Eqx 'LANORA_CADDY_CONFIG=Caddyfile[.](ip|custom)' .env; then
+    if grep -Eqx 'LANORA_CADDY_CONFIG=Caddyfile[.](ip|custom|custom-port)' .env; then
       verify_ip_https "$public_host" "$port"
     else
       printf 'Players connect to: %s\n' "$(client_url "$public_host" "$port")"
@@ -74,16 +74,6 @@ if [[ -e .env ]]; then
   fi
   printf 'Check server status with: bash scripts/server.sh status\n'
   exit 0
-fi
-# Do not install a second public listener over a running Lanowatch/Caddy.
-if command -v ss >/dev/null; then
-  socket_filter='( sport = :80 or sport = :443 )'
-  if ((custom)); then socket_filter="( sport = :$port )"; fi
-  listening=$(ss -H -ltn "$socket_filter") || exit 1
-  if [[ -n $listening ]]; then
-    if ((custom)); then fail "TCP port $port is already in use. Nothing was stopped or changed."; fi
-    fail 'TCP 80 or 443 is already in use. Nothing was stopped or changed. Use --https-port with a trusted certificate and key; see the README.'
-  fi
 fi
 
 valid_public_ipv4() {
@@ -132,7 +122,14 @@ elif ! is_dns_hostname "$host"; then
   echo 'Enter a public IPv4 or DNS hostname, not a private IP, URL, or path.' >&2
   exit 1
 fi
-if ((custom)); then
+if [[ -z $port ]]; then
+  read -r -p 'Public HTTPS port assigned to this server (for example 443 or 8443): ' port || exit 1
+fi
+[[ $port =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535 && port != 80 && port != 11010)) ||
+  fail 'Choose a public HTTPS port from 1–65535, except 80 (certificate checks) and 11010 (reserved for the relay).'
+custom_port=0
+[[ $port == 443 ]] || custom_port=1
+if ((custom_tls)); then
   command -v curl >/dev/null || fail 'Install curl to verify HTTPS.'
   identity_flag=-verify_hostname
   if ((ip_https)); then identity_flag=-verify_ip; fi
@@ -141,6 +138,16 @@ if ((custom)); then
   cert_pub="$(openssl x509 -in "$cert" -noout -pubkey)" || fail 'Invalid certificate.'
   key_pub="$(openssl pkey -in "$key" -passin pass: -pubout)" || fail 'Invalid or encrypted private key.'
   [[ -n $cert_pub && $cert_pub == "$key_pub" ]] || fail 'The TLS certificate and key do not match.'
+fi
+# Keep existing host services intact and fail clearly when the selected port is busy.
+if command -v ss >/dev/null; then
+  socket_filter="( sport = :$port )"
+  if ((!custom_tls)); then socket_filter="( sport = :80 or sport = :$port )"; fi
+  listening=$(ss -H -ltn "$socket_filter") || exit 1
+  if [[ -n $listening ]]; then
+    if ((custom_tls)); then fail "TCP port $port is already in use. Nothing was stopped or changed."; fi
+    fail "TCP port 80 or $port is already in use. Nothing was stopped or changed. Choose a free HTTPS port or use a trusted certificate."
+  fi
 fi
 printf 'Planned client URL: %s\n' "$(client_url "$host" "$port")"
 while true; do
@@ -167,8 +174,10 @@ sed -e "s/^LANORA_PUBLIC_HOST=.*/LANORA_PUBLIC_HOST=$host/" \
     -e "s/^LANORA_RELAY_SECRET=.*/LANORA_RELAY_SECRET=$relay_secret/" \
     -e "s|^LANORA_RELAY_PEER_URL=.*|LANORA_RELAY_PEER_URL=tcp://$host:11010|" \
     .env.example > .env
-if ((custom)); then
+if ((custom_tls)); then
   printf '\nCOMPOSE_FILE=docker-compose.yml:docker-compose.custom-tls.yml\nLANORA_CADDY_CONFIG=Caddyfile.custom\nLANORA_HTTPS_PORT=%s\nLANORA_TLS_CERT=%s\nLANORA_TLS_KEY=%s\n' "$port" "$cert" "$key" >> .env
+elif ((custom_port)); then
+  printf '\nLANORA_CADDY_CONFIG=Caddyfile.custom-port\nLANORA_HTTPS_PORT=%s\n' "$port" >> .env
 elif ((ip_https)); then
   printf '\nLANORA_CADDY_CONFIG=Caddyfile.ip\n' >> .env
 fi
@@ -182,7 +191,7 @@ else
 fi
 printf '\nLANORA containers started. Current local service status:\n'
 bash scripts/server.sh status || true
-if ((ip_https || custom)); then
+if ((ip_https || custom_port || custom_tls)); then
   verify_ip_https "$host" "$port"
 else
   printf 'Player address (verify HTTPS from another network): https://%s\n' "$host"
@@ -192,10 +201,12 @@ if [[ "$require_player_password" == 0 ]]; then
 else
   printf 'Player password protection is enabled. Share your chosen password privately.\n'
 fi
-if ((custom)); then
+if ((custom_tls)); then
   printf 'Allow inbound TCP %s and TCP/UDP 11010 for intended players.\n' "$port"
+elif ((custom_port)); then
+  printf 'Allow inbound TCP 80, TCP/UDP %s, and TCP/UDP 11010 for intended players.\n' "$port"
 else
-  printf 'Allow inbound TCP 80/443 and TCP/UDP 11010 for intended players.\n'
+  printf 'Allow inbound TCP 80, TCP %s, and TCP/UDP 11010 for intended players.\n' "$port"
 fi
 printf 'Check health with:\n  curl -f %s/api/v1/health\n' "$(client_url "$host" "$port")"
 

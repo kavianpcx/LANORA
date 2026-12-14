@@ -7,6 +7,7 @@ For the simplest installation, use `scripts/setup-server.sh`. It creates `.env`,
 | Variable | Purpose |
 |---|---|
 | `LANORA_PUBLIC_HOST` | Domain used by Caddy for HTTPS |
+| `LANORA_HTTPS_PORT` | Public HTTPS port; setup reads this or the host-provided `PORT` value, then includes it in the player address |
 | `LANORA_LISTEN_ADDR` | API address inside Docker; normally `:8080` |
 | `LANORA_DB_PATH` | SQLite file inside the persistent data volume |
 | `LANORA_ADMIN_TOKEN` | Private bearer token protecting administrator endpoints |
@@ -17,7 +18,7 @@ For the simplest installation, use `scripts/setup-server.sh`. It creates `.env`,
 
 Player policy and the player password hash live in SQLite. Use `bash scripts/server.sh player-auth status|enable|change|disable` to check or change them. Do not edit the legacy environment variable to manage current passwords. Enabling, changing, or disabling player password protection revokes existing API memberships and rotates the shared network identity. Already-running modified EasyTier clients may keep the old overlay until they exit; see [Security](SECURITY.md).
 
-The API is exposed through Caddy on TCP 443. Port 8080 is private. The relay listens on TCP/UDP 11010. Docker volumes keep SQLite and TLS certificates across image updates. Passwordless player access does not disable the administrator token or the EasyTier relay secret.
+The API is exposed through Caddy on the selected public HTTPS port. Caddy listens on private container port 443 and the API listens privately on 8080. The relay listens on TCP/UDP 11010. Docker volumes keep SQLite and TLS certificates across image updates. Passwordless player access does not disable the administrator token or the EasyTier relay secret.
 
 ## Desktop preferences
 

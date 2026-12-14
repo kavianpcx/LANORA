@@ -2,7 +2,7 @@
 
 ## Server operator
 
-Install Docker Engine with Compose, Git, and OpenSSL on a Linux VPS. Point a domain at the VPS and allow inbound TCP 80/443 and TCP/UDP 11010. Then run:
+Install Docker Engine with Compose, Git, and OpenSSL on a Linux VPS. Point a domain at the VPS and allow inbound TCP 80 plus the public HTTPS port selected by setup, and TCP/UDP 11010. Then run:
 
 ~~~sh
 git clone --branch release/0.2.x https://github.com/kavianpcx/LANORA.git
@@ -11,7 +11,7 @@ bash scripts/setup-server.sh
 bash scripts/server.sh status
 ~~~
 
-On a fresh installation, setup asks whether players must enter a password. Type **yes** to set your own password (recommended for public servers) or **no** to allow anyone who can reach the server to join. Enter alone makes no selection. Share the configured HTTPS address with players and share a password privately only when protection is enabled. Verify external reachability using curl from a different network. Full instructions are in [Self-hosting](SELF_HOSTING.md).
+On a fresh installation, setup asks which public HTTPS port to use unless the host already supplies `PORT` or `LANORA_HTTPS_PORT`, then asks whether players must enter a password. Type **yes** to set your own password (recommended for public servers) or **no** to allow anyone who can reach the server to join. Enter alone makes no selection. Share the configured HTTPS address, including its port, with players and share a password privately only when protection is enabled. Verify external reachability using curl from a different network. Full instructions are in [Self-hosting](SELF_HOSTING.md).
 
 ## Player
 

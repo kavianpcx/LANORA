@@ -49,10 +49,14 @@ exit 0
         executable.chmod(0o755)
 
     def setup(self, hostname, route_ip, block_ports=False, args=(), *, answers="yes\nstrong-test-password\nstrong-test-password\n", **extra_env):
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports))}
+        if "LANORA_HTTPS_PORT" not in extra_env and "PORT" not in extra_env:
+            env["LANORA_HTTPS_PORT"] = "443"
+        env.update(extra_env)
         return subprocess.run(
             ["bash", "LANORA/scripts/setup-server.sh", *args],
             input=f"{hostname}\n{answers}",
-            cwd=self.root, env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "ROUTE_IP": route_ip, "BLOCK_PORTS": str(int(block_ports)), **extra_env},
+            cwd=self.root, env=env,
             capture_output=True, text=True, timeout=10,
         )
 
@@ -133,6 +137,29 @@ exit 0
         self.assertIn("LANORA_PUBLIC_HOST=8.8.4.4", env)
         self.assertIn("LANORA_RELAY_PEER_URL=tcp://8.8.4.4:11010", env)
         self.assertIn("LANORA_CADDY_CONFIG=Caddyfile.ip", env)
+
+    def test_assigned_port_environment_is_used_for_https_and_client_url(self):
+        self.fake("curl", """#!/bin/bash
+[[ "$*" == *'--connect-to games.example.org:18443:127.0.0.1:18443'* &&
+   "$*" == *'https://games.example.org:18443/api/v1/health'* && "$*" != *'--insecure'* ]]
+""")
+        result = self.setup("games.example.org", "", PORT="18443")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Player address (verified locally; test from another network): https://games.example.org:18443", result.stdout)
+        saved = (self.checkout / ".env").read_text()
+        self.assertIn("LANORA_CADDY_CONFIG=Caddyfile.custom-port", saved)
+        self.assertIn("LANORA_HTTPS_PORT=18443", saved)
+        self.assertNotIn("COMPOSE_FILE=", saved)
+        self.assertNotIn("LANORA_TLS_CERT=", saved)
+
+    def test_custom_port_prompt_is_used_when_host_has_no_port_environment(self):
+        result = self.setup("games.example.org", "", LANORA_HTTPS_PORT="", answers="18443\nno\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Player address (verified locally; test from another network): https://games.example.org:18443", result.stdout)
+        saved = (self.checkout / ".env").read_text()
+        self.assertIn("LANORA_HTTPS_PORT=18443", saved)
+        self.assertIn("Caddyfile.custom-port", saved)
+        self.assertNotIn("COMPOSE_FILE=", saved)
 
     def test_busy_port_does_not_change_env(self):
         result = self.setup("", "8.8.4.4", block_ports=True)

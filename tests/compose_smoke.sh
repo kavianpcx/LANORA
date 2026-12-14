@@ -6,7 +6,14 @@ cp .env.example .env
 sed -i "s/^LANORA_PUBLIC_HOST=.*/LANORA_PUBLIC_HOST=localhost/; s/^LANORA_ADMIN_TOKEN=.*/LANORA_ADMIN_TOKEN=$(openssl rand -hex 32)/; s/^LANORA_RELAY_SECRET=.*/LANORA_RELAY_SECRET=$(openssl rand -hex 32)/; s/^LANORA_SHARED_NETWORK_CODE=.*/LANORA_SHARED_NETWORK_CODE=$(openssl rand -hex 32)/" .env
 chmod 600 .env
 docker compose config --quiet
+LANORA_HTTPS_PORT=18443 LANORA_CADDY_CONFIG=Caddyfile.custom-port docker compose config --format json | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+ports = {(str(p["published"]), p["target"], p["protocol"]) for p in services["caddy"]["ports"]}
+assert ports == {("80", 80, "tcp"), ("18443", 443, "tcp"), ("18443", 443, "udp")}, ports
+'
 docker compose up -d --build
+docker compose exec -T caddy caddy adapt --config /etc/caddy/Caddyfile.custom-port --adapter caddyfile >/dev/null
 for _ in $(seq 1 60); do
   if docker compose exec -T api /lanora-api healthcheck >/dev/null 2>&1; then break; fi
   sleep 2

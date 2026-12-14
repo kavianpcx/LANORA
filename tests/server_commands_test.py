@@ -220,7 +220,7 @@ esac
 
     def test_fresh_setup_explicitly_accepts_protected_or_passwordless_choice(self):
         root, result, calls = self.setup_server(
-            'games.example.org\nyes\nStrongPassword9!Word\nStrongPassword9!Word\n'
+            'games.example.org\n443\nyes\nStrongPassword9!Word\nStrongPassword9!Word\n'
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('password protection is enabled', result.stdout)
@@ -228,7 +228,7 @@ esac
         self.assertNotIn('StrongPassword9!Word', result.stdout + result.stderr + calls.read_text())
         self.assertEqual((root / '.env').stat().st_mode & 0o777, 0o600)
 
-        root, result, calls = self.setup_server('games.example.org\nn\n')
+        root, result, calls = self.setup_server('games.example.org\n443\nn\n')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('anyone who can reach this server may join', result.stdout)
         self.assertIn('password protection is disabled', result.stdout)

@@ -40,7 +40,10 @@ services:
       LANORA_API_INTERNAL_PORT: ${LANORA_API_INTERNAL_PORT:-8080}
       NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,::1},api"
       no_proxy: "${no_proxy:-localhost,127.0.0.1,::1},api"
-    ports: ["80:80", "443:443", "443:443/udp"]
+    ports:
+      - "80:80/tcp"
+      - "${LANORA_HTTPS_PORT:-443}:443/tcp"
+      - "${LANORA_HTTPS_PORT:-443}:443/udp"
     volumes:
       - caddy_data:/data
       - caddy_config:/config

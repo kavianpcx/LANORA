@@ -23,6 +23,8 @@ On the Linux VPS, use the same user for both commands. Install Git, OpenSSL, cur
 
 **1. Download the server**
 
+Current Linux server setup: [server-v0.3.0-2](https://github.com/kavianpcx/LANORA/releases/tag/server-v0.3.0-2). This server release is separate from the desktop app version.
+
 ```bash
 git clone --depth 1 --branch release/0.2.x https://github.com/kavianpcx/LANORA.git "$HOME/LANORA"
 ```
@@ -35,10 +37,10 @@ For an existing clean checkout, update it with `git -C "$HOME/LANORA" pull --ff-
 LANORA_SHOW_PLAYER_PASSWORD=1 bash "${LANORA_DIR:-$HOME/LANORA}/scripts/setup-server.sh"
 ```
 
-Enter the public IP or DNS name without `https://`. On a new installation, type **yes** to choose your own password (at least 12 characters). The first entry is visible so you can copy it; confirmation is hidden. Use a private, unrecorded terminal, or omit `LANORA_SHOW_PLAYER_PASSWORD=1` to hide both entries. Type **no** to allow anyone who can reach the server to join without a password. Enter alone does not choose for you. An existing installation keeps its access settings and data.
+Enter the public IP or DNS name without `https://`. If the host supplies a public HTTPS port in `PORT` or `LANORA_HTTPS_PORT`, setup uses it; otherwise it asks for the port. The printed player address includes that port, and players must use the exact address. On a new installation, type **yes** to choose your own password (at least 12 characters). The first entry is visible so you can copy it; confirmation is hidden. Use a private, unrecorded terminal, or omit `LANORA_SHOW_PLAYER_PASSWORD=1` to hide both entries. Type **no** to allow anyone who can reach the server to join without a password. Enter alone does not choose for you. An existing installation keeps its access settings and data.
 
-- **Default HTTPS:** TCP 80/443 must be free on the VPS and reachable from outside for the normal HTTPS setup. If you see `TCP 80 or 443 is already in use`, the installer has not changed either service.
-- **Custom HTTPS:** [Start on a free TCP port you choose](docs/SELF_HOSTING.md#custom-https-port) with Compose 2.24.4+ and a trusted certificate for the exact IP/DNS name. Use the same script path as in step 2 with the guide's options; 8443 is only an example. This mode does not require 80/443.
+- **Automatic HTTPS:** TCP 80 and the selected HTTPS port must be free and reachable so Caddy can issue a trusted certificate. Port 443 is optional; the server can use the port assigned to it.
+- **Port 80 unavailable:** use an existing trusted HTTPS certificate and the same selected port. See [custom HTTPS setup](docs/SELF_HOSTING.md#custom-https-port); setup does not bypass certificate checks.
 - **Playing online:** The EasyTier relay still needs TCP and UDP 11010. When setup finishes, copy the complete **Player address** (or **Players connect to** line) into LANORA, including any port shown. A local start does not prove that the firewall, TLS, or relay works from another network.
 
 **If startup reports an error:** For Docker/Compose/Buildx or permission errors, fix the prerequisite for the same VPS user. If `HTTPS was not verified` follows `LANORA containers started`, check the certificate, chosen port and Caddy logs: the containers may already be running. Do not delete `.env` or the Docker volumes.

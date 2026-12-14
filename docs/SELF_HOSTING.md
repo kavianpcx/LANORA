@@ -8,10 +8,10 @@ You need a Linux VPS, a domain whose DNS A record points to it, Git, OpenSSL, Do
 
 Open these inbound ports in both the VPS firewall and the VPS provider firewall:
 
-- TCP 80 and TCP 443 for HTTPS setup and the API.
+- TCP 80 and the selected public HTTPS port for automatic certificate setup. TCP 443 is the conventional choice, but it is not required.
 - TCP and UDP 11010 for the EasyTier relay.
 
-Keep API port 8080 private. Do not expose it directly to the internet.
+Keep API port 8080 private. Do not expose it directly to the internet. Caddy maps the chosen public HTTPS port to its private container port 443.
 
 ## 2. Download and start LANORA
 
@@ -22,7 +22,7 @@ git clone --branch release/0.2.x --depth 1 https://github.com/kavianpcx/LANORA.g
 bash LANORA/scripts/setup-server.sh
 ~~~
 
-The installer asks for the domain pointed at the VPS. Enter it without `https://`, for example `games.example.com`.
+The installer asks for the domain pointed at the VPS. Enter it without `https://`, for example `games.example.com`. If the host provides a public HTTPS port through `PORT` or `LANORA_HTTPS_PORT`, the installer uses it. Otherwise it asks for the port. The final player address includes that port.
 
 On a fresh installation, it then asks:
 
@@ -64,13 +64,13 @@ The status output reports container health, local API health, the player passwor
 
 `doctor` adds an authenticated database/player summary and recent API error types with only the sanitized error category shown. It reports the relay container state and actual Docker port mappings, and explicitly marks public HTTPS and relay reachability as not checked. Use a second internet connection to verify the public address and relay ports.
 
-When Caddy has obtained its HTTPS certificate, test from a different network:
+When Caddy has obtained its HTTPS certificate, test from a different network. Include the selected port if it is not 443:
 
 ~~~sh
-curl --fail https://games.example.com/api/v1/health
+curl --fail https://games.example.com:8443/api/v1/health
 ~~~
 
-The response should include `"status":"ok"`. Do not bypass TLS verification with `-k`.
+Replace `8443` with the selected public HTTPS port; omit `:8443` when that port is 443. The response should include `"status":"ok"`. Do not bypass TLS verification with `-k`.
 
 ## 4. Change player access later
 
@@ -89,13 +89,21 @@ Every policy change deletes current API memberships and rotates the shared EasyT
 
 ## Custom HTTPS port
 
-If another service uses 80 or 443, use the same download command, then start LANORA with a free TCP port instead. This mode needs Compose 2.24.4 or later and an existing trusted TLS certificate for the exact DNS name or public IP you enter:
+For automatic certificates on a custom public HTTPS port, set `PORT=8443` or `LANORA_HTTPS_PORT=8443` before the normal start command, or enter the assigned port when setup asks. For example:
+
+```bash
+PORT=8443 bash LANORA/scripts/setup-server.sh
+```
+
+TCP 80 and the selected public port must be free and reachable for automatic certificate issuance. TCP 443 is not required. LANORA prints the exact player address with the selected port. If you use an existing trusted certificate instead, only the selected public port must be free; the advanced certificate setup uses Compose 2.24.4 or later.
+
+If TCP 80 cannot be used, supply an existing trusted certificate and key for the public IP or DNS name:
 
 ```bash
 bash LANORA/scripts/setup-server.sh --https-port 8443 --tls-cert /path/to/fullchain.pem --tls-key /path/to/privkey.pem
 ```
 
-Use the paths to your PEM full chain and unencrypted private key. Paste the full printed URL (for example, `https://games.example.org:8443`) into LANORA. Allow the chosen TCP port and TCP/UDP 11010 for intended players; 80/443 are not required in this mode. The relay keeps its own port 11010. This mode does not issue certificates or renew them. If renewal replaces the files, recreate Caddy to remount the new files. Do not disable certificate checking.
+Use the paths to your PEM full chain and unencrypted private key. Paste the full printed URL (for example, `https://games.example.org:8443`) into LANORA. Allow the chosen TCP port and TCP/UDP 11010 for intended players; TCP 80 is not needed with a supplied certificate. The relay keeps its own port 11010. This mode does not issue certificates or renew them. If renewal replaces the files, recreate Caddy to remount the new files. Do not disable certificate checking.
 
 **Already installed?** Back up `.env` securely and keep its existing host, player policy, relay and admin settings. Edit `.env` to set the following entries (replace any existing entry rather than duplicating it), then rerun the normal start command without flags:
 
@@ -124,7 +132,7 @@ The command pulls changes and rebuilds the services without deleting persistent 
 ## Services and persistent data
 
 - TCP 80: Caddy certificate setup and redirect.
-- TCP 443: HTTPS API.
+- Selected public HTTPS TCP port (443 by convention): HTTPS API; Caddy listens on private container port 443.
 - TCP and UDP 11010: EasyTier relay.
 - `lanora_data`: SQLite database and player policy.
 - `caddy_data` and `caddy_config`: TLS certificates and Caddy settings.
