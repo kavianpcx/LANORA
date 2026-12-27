@@ -15,7 +15,7 @@ services:
     expose: ["8080"]
     networks: [private]
   easytier:
-    image: ghcr.io/easytier/easytier:v2.7.1@sha256:24248ca25f55f97fde509af450124b31decd44421403518350c6f4109fb139ef
+    image: ghcr.io/easytier/easytier:v2.7.2@sha256:80f3e387af2e84d113f73c0b266e1ecfe255ee2996bc73bb7892cc941fdae05d
     restart: unless-stopped
     devices:
       - /dev/net/tun:/dev/net/tun
